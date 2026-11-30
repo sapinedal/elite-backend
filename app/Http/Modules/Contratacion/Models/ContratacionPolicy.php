@@ -56,7 +56,28 @@ class ContratacionPolicy extends Model
     {
         $threshold = $this->alertThreshold();
 
-        return $threshold !== null && ($this->last_alert_days === null || $this->last_alert_days > $threshold);
+        return $threshold !== null
+            && ($this->last_alert_days === null || $this->last_alert_days > $threshold)
+            && !$this->renewalNotNeeded();
+    }
+
+    /**
+     * La póliza no necesita renovarse cuando el contrato termina antes de que haga falta:
+     * - vence el mismo día o después de la fecha estimada de terminación (cubre todo el contrato), o
+     * - el contrato termina (o ya terminó) dentro de la ventana de aviso de pólizas.
+     * Sin fecha estimada de terminación no se puede saber, así que sí se avisa.
+     */
+    public function renewalNotNeeded(?ContratacionContract $contract = null): bool
+    {
+        $endDate = ($contract ?? $this->contract)?->estimated_end_date;
+        if (!$endDate) {
+            return false;
+        }
+
+        $end = $endDate->copy()->startOfDay();
+        $windowLimit = now()->startOfDay()->addDays(config('contratacion.policy_alert_days'));
+
+        return $this->expires_at->copy()->startOfDay()->gte($end) || $end->lte($windowLimit);
     }
 
     /**

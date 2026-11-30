@@ -271,6 +271,7 @@ class ContractService
             'expires_at' => $policy->expires_at?->format('Y-m-d'),
             'days_to_expire' => $policy->daysToExpire(),
             'alert_sent_at' => $policy->alert_sent_at?->toIso8601String(),
+            'renewal_not_needed' => $policy->renewalNotNeeded($contract),
         ]);
 
         $data = [
@@ -293,7 +294,7 @@ class ContractService
             's3_path' => $contract->s3_path,
             'policies' => $policies->values(),
             'missing_documents' => ContractDocumentCatalog::missingFor($contract),
-            'expiring_policies' => $policies->filter(fn ($p) => $p['days_to_expire'] <= $alertDays)->values()->all(),
+            'expiring_policies' => $policies->filter(fn ($p) => $p['days_to_expire'] <= $alertDays && !$p['renewal_not_needed'])->values()->all(),
             'documents_count' => $contract->documents->count(),
             'created_at' => $contract->created_at?->toIso8601String(),
         ];

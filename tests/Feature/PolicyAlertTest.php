@@ -169,3 +169,30 @@ test('reciben el aviso los correos configurados y los usuarios con el permiso de
 
     Mail::assertSent(PolicyExpiringMail::class, fn ($mail) => $mail->hasTo('alertas@example.com') && $mail->hasTo('mjospina@example.com'));
 });
+
+test('no avisa pólizas cuyo contrato termina antes de que haga falta renovarlas', function () {
+    $project = Project::create(['code' => 'p1', 'name' => 'Proyecto 1']);
+
+    // Contrato que termina dentro de la ventana de aviso (en 15 días): no necesita renovar
+    $ending = contractFor($project, 'FIN');
+    $ending->update(['estimated_end_date' => '2026-11-13']);
+    $endingPolicy = policyFor($ending, '2026-11-05');
+
+    // Póliza que vence después de que termina el contrato: lo cubre completo
+    $covered = contractFor($project, 'CUB');
+    $covered->update(['estimated_end_date' => '2027-01-15']);
+    $coveredPolicy = policyFor($covered, '2026-11-20');
+    $coveredPolicy->update(['expires_at' => '2027-01-15']);
+    $coveredSoon = policyFor($covered, '2026-11-20'); // vence antes del fin, fuera de la ventana del contrato: sí avisa
+
+    // Contrato sin fecha de terminación: se sigue avisando
+    $noEnd = contractFor($project, 'SIN');
+    $noEndPolicy = policyFor($noEnd, '2026-11-10');
+
+    $this->artisan('contratacion:policy-alerts')->assertSuccessful();
+
+    Mail::assertSent(PolicyExpiringMail::class, fn ($m) => $m->policies->pluck('id')->sort()->values()->all()
+        === collect([$coveredSoon->id, $noEndPolicy->id])->sort()->values()->all());
+    expect($endingPolicy->fresh()->alert_sent_at)->toBeNull()
+        ->and($coveredPolicy->fresh()->alert_sent_at)->toBeNull();
+});
