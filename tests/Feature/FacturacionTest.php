@@ -530,13 +530,9 @@ test('la cotización se radica como anticipo del contrato y otra factura lo lega
     expect(collect($targets['cortes'])->pluck('id')->all())->toBe([Corte::first()->id])
         ->and(collect($targets['contratos'])->pluck('id')->all())->toBe([$contract->id]);
 
-    // El anticipo necesita el valor
+    // Como en los cortes, al asociar no se pide el valor: lo indica Contabilidad al aprobar el anticipo
     $this->actingAs($this->residente)
-        ->postJson("/api/v1/facturacion/{$invoice->id}/associate", ['target_type' => 'anticipo', 'target_id' => $contract->id])
-        ->assertStatus(422);
-
-    $this->actingAs($this->residente)
-        ->postJson("/api/v1/facturacion/{$invoice->id}/associate", ['target_type' => 'anticipo', 'target_id' => $contract->id, 'amount' => 5000000, 'comment' => 'Anticipo 30%'])
+        ->postJson("/api/v1/facturacion/{$invoice->id}/associate", ['target_type' => 'anticipo', 'target_id' => $contract->id, 'comment' => 'Anticipo 30%'])
         ->assertOk()
         ->assertJsonPath('data.status', FacturacionInvoice::STATUS_PROCESADA)
         ->assertJsonPath('data.target.type', 'anticipo');
@@ -545,7 +541,7 @@ test('la cotización se radica como anticipo del contrato y otra factura lo lega
     expect($anticipo->contract_id)->toBe($contract->id)
         ->and($anticipo->contractor_id)->toBe($this->contractor->id)
         ->and($anticipo->document_number)->toBe('COT 88')
-        ->and((float) $anticipo->amount)->toBe(5000000.0)
+        ->and($anticipo->amount)->toBeNull()
         ->and($anticipo->status)->toBe(\App\Http\Modules\Anticipos\Service\AnticipoWorkflow::STATUS_PENDIENTE_DIRECTOR)
         ->and($anticipo->file_path)->toStartWith('tecnica/Contratos/INVALGO/')
         ->and($invoice->fresh()->anticipo_id)->toBe($anticipo->id);
@@ -578,15 +574,22 @@ test('la cotización se radica como anticipo del contrato y otra factura lo lega
         ->assertJsonPath('data.legalizaciones.0.id', $factura->id)
         ->assertJsonPath('data.legalizaciones.0.document_number', 'FE 90');
 
-    // Si Contabilidad no registró el valor de la factura, se pide al legalizar y queda en la factura
+    // Legalizar tampoco pide el valor
     $sinValor = uploadInvoice(['invoice_number' => '92', 'amount' => null]);
     $this->actingAs($this->residente)
         ->postJson("/api/v1/facturacion/{$sinValor->id}/associate", ['target_type' => 'legalizacion_anticipo', 'target_id' => $anticipo->id])
-        ->assertStatus(422);
-    $this->actingAs($this->residente)
-        ->postJson("/api/v1/facturacion/{$sinValor->id}/associate", ['target_type' => 'legalizacion_anticipo', 'target_id' => $anticipo->id, 'amount' => 2500000])
         ->assertOk();
-    expect((float) $sinValor->fresh()->amount)->toBe(2500000.0);
+    expect($sinValor->fresh()->amount)->toBeNull();
+
+    // Contabilidad indica el valor al aprobar el anticipo (sin él no lo aprueba) y queda también en la factura
+    $contador = makeUser();
+    $contador->givePermissionTo(\Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'anticipos.aprobar_contabilidad', 'guard_name' => 'web']));
+    $contador->givePermissionTo(['anticipos.ver', \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'proyectos.ver_todos', 'guard_name' => 'web'])]);
+    $anticipo->update(['status' => \App\Http\Modules\Anticipos\Service\AnticipoWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE, 'current_stage' => null]);
+    $this->actingAs($contador)->postJson("/api/v1/anticipos/{$anticipo->id}/accounting", ['decision' => 'aprobar'])->assertStatus(422);
+    $this->actingAs($contador)->postJson("/api/v1/anticipos/{$anticipo->id}/accounting", ['decision' => 'aprobar', 'amount' => 5000000])->assertOk();
+    expect((float) $anticipo->fresh()->amount)->toBe(5000000.0)
+        ->and((float) $invoice->fresh()->amount)->toBe(5000000.0);
 
     // Una factura (no solo la cotización) también puede radicarse como anticipo nuevo
     $otra = uploadInvoice(['invoice_number' => '91', 'amount' => 1000000]);

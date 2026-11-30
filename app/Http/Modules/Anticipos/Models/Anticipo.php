@@ -105,6 +105,14 @@ class Anticipo extends Model
     }
 
     /**
+     * Valor para mostrar: "$ 1.500.000" o "Por definir" si aún no lo registra Contabilidad.
+     */
+    public function amountLabel(): string
+    {
+        return $this->amount !== null ? '$' . number_format((float) $this->amount, 0, ',', '.') : 'Por definir';
+    }
+
+    /**
      * "ANT-0003 · Contrato 2759"
      */
     public function reference(): string

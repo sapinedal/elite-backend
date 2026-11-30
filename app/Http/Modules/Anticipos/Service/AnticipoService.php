@@ -524,7 +524,14 @@ class AnticipoService
                 if ($amount !== $previous) {
                     $anticipo->update(['amount' => $amount]);
                     $this->log($anticipo, AnticipoHistory::ACTION_CONTABILIDAD_APROBADA, $user, AnticipoWorkflow::STEP_APROBACION_CONTABLE,
-                        'Contabilidad ajustó el valor de $' . number_format($previous, 0, ',', '.') . ' a $' . number_format($amount, 0, ',', '.') . '.');
+                        $previous > 0
+                            ? 'Contabilidad ajustó el valor de $' . number_format($previous, 0, ',', '.') . ' a $' . number_format($amount, 0, ',', '.') . '.'
+                            : 'Contabilidad registró el valor de $' . number_format($amount, 0, ',', '.') . '.');
+                    // Si se radicó desde una factura del mes sin valor, la factura queda con el valor aprobado (como en los cortes)
+                    FacturacionInvoice::where('anticipo_id', $anticipo->id)
+                        ->where('target_type', FacturacionInvoice::TARGET_ANTICIPO)
+                        ->whereNull('amount')
+                        ->update(['amount' => $amount]);
                 }
                 $anticipo->update(['status' => AnticipoWorkflow::STATUS_COMPLETADO]);
                 $this->log($anticipo, AnticipoHistory::ACTION_CONTABILIDAD_APROBADA, $user, AnticipoWorkflow::STEP_APROBACION_CONTABLE,
@@ -571,7 +578,7 @@ class AnticipoService
                 'Anticipo' => $anticipo->code,
                 'N.º Multifox' => $anticipo->multifox_number,
                 'Contrato / OC adjunto' => $anticipo->support_file_name,
-                'Valor' => '$' . number_format((float) $anticipo->amount, 0, ',', '.'),
+                'Valor' => $anticipo->amountLabel(),
                 'Contrato' => $anticipo->contract?->contract_code,
                 'Proveedor' => $anticipo->contractor?->name ?? $anticipo->contract?->contractor_name,
                 'Proyecto / Torre' => trim(($anticipo->project?->name ?? '—') . ($anticipo->tower ? ' · ' . $anticipo->tower->name : '')),
@@ -711,7 +718,7 @@ class AnticipoService
             'tower_id' => $contract->tower_id,
             'contractor_id' => $data['contractor_id'],
             'document_number' => trim($data['document_number']),
-            'amount' => $data['amount'],
+            'amount' => $data['amount'] ?? null,
             'description' => isset($data['description']) ? (trim($data['description']) ?: null) : null,
         ];
     }
@@ -745,7 +752,7 @@ class AnticipoService
             'contractor_id' => $anticipo->contractor_id,
             'contractor' => $anticipo->contractor,
             'document_number' => $anticipo->document_number,
-            'amount' => (float) $anticipo->amount,
+            'amount' => $anticipo->amount !== null ? (float) $anticipo->amount : null,
             'description' => $anticipo->description,
             'status' => $anticipo->status,
             'status_label' => AnticipoWorkflow::statusLabel($anticipo->status),

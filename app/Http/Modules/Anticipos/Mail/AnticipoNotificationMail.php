@@ -96,7 +96,8 @@ class AnticipoNotificationMail extends Mailable
         $where = trim(($a->project?->name ?? '') . ($a->tower ? ' · ' . $a->tower->name : ''));
         $creator = $a->creator?->name ?? 'El residente';
         $supplier = $a->contractor?->name ?? $a->contract?->contractor_name ?? 'el contratista';
-        $amount = '$' . number_format((float) $a->amount, 0, ',', '.');
+        // " por $1.500.000", o sin valor cuando lo indica Contabilidad al aprobar
+        $amount = $a->amount !== null ? 'por ' . $a->amountLabel() : '(valor por definir)';
         $nextLabel = $this->stage ? AnticipoWorkflow::stageLabel(AnticipoWorkflow::nextStage($this->stage)) : null;
         $previous = $this->stage ? AnticipoWorkflow::previousStages($this->stage) : [];
         $previousLabel = $previous ? AnticipoWorkflow::stageLabel(end($previous)) : null;
@@ -107,7 +108,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Nuevo anticipo por aprobar',
                 'badge' => "Requiere tu aprobación · {$label}",
                 'tone' => 'action',
-                'intro' => "{$creator} radicó el anticipo {$ref} de {$supplier} por {$amount} ({$where}). Revísalo y apruébalo o devuélvelo desde Elite.",
+                'intro' => "{$creator} radicó el anticipo {$ref} de {$supplier} {$amount} ({$where}). Revísalo y apruébalo o devuélvelo desde Elite.",
                 'commentLabel' => 'Observaciones del residente',
                 'cta' => 'Revisar anticipo',
             ],
@@ -125,7 +126,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Anticipo radicado correctamente',
                 'badge' => 'Radicado',
                 'tone' => 'info',
-                'intro' => "El anticipo {$ref} de {$supplier} por {$amount} quedó radicado y pendiente de aprobación del Director de Obra. Te avisaremos en cada etapa.",
+                'intro' => "El anticipo {$ref} de {$supplier} {$amount} quedó radicado y pendiente de aprobación del Director de Obra. Te avisaremos en cada etapa.",
                 'commentLabel' => 'Observaciones',
                 'cta' => 'Ver anticipo',
             ],
@@ -134,7 +135,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Anticipo pendiente de tu aprobación',
                 'badge' => "Requiere tu aprobación · {$label}",
                 'tone' => 'action',
-                'intro' => "El anticipo {$ref} de {$supplier} por {$amount} fue aprobado por {$previousLabel} y ahora requiere tu aprobación.",
+                'intro' => "El anticipo {$ref} de {$supplier} {$amount} fue aprobado por {$previousLabel} y ahora requiere tu aprobación.",
                 'commentLabel' => "Comentario de {$previousLabel}",
                 'cta' => 'Revisar anticipo',
             ],
@@ -161,7 +162,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Anticipo aprobado',
                 'badge' => 'Aprobado',
                 'tone' => 'success',
-                'intro' => "El anticipo {$ref} de {$supplier} por {$amount} completó las aprobaciones del Director de Obra y Gerencia. El residente debe adjuntar en Elite el contrato u orden de compra al que se asocia; luego Contabilidad lo generará en Multifox.",
+                'intro' => "El anticipo {$ref} de {$supplier} {$amount} completó las aprobaciones del Director de Obra y Gerencia. El residente debe adjuntar en Elite el contrato u orden de compra al que se asocia; luego Contabilidad lo generará en Multifox.",
                 'commentLabel' => 'Comentario de Gerencia',
                 'cta' => 'Ver anticipo',
             ],
@@ -170,7 +171,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Anticipo aprobado: generar en Multifox',
                 'badge' => 'Pendiente · Contabilidad',
                 'tone' => 'action',
-                'intro' => "El anticipo {$ref} de {$supplier} por {$amount} fue aprobado y ya tiene adjunto el contrato u orden de compra. Genéralo en Multifox y carga en Elite el soporte con su número; al hacerlo pasa al cuadro de pagos.",
+                'intro' => "El anticipo {$ref} de {$supplier} {$amount} fue aprobado y ya tiene adjunto el contrato u orden de compra. Genéralo en Multifox y carga en Elite el soporte con su número; al hacerlo pasa al cuadro de pagos.",
                 'commentLabel' => 'Observación',
                 'cta' => 'Cargar anticipo de Multifox',
             ],
@@ -179,7 +180,7 @@ class AnticipoNotificationMail extends Mailable
                 'headline' => 'Anticipo en cuadro de pagos',
                 'badge' => 'Completado',
                 'tone' => 'success',
-                'intro' => "Contabilidad generó el anticipo {$ref} en Multifox" . ($a->multifox_number ? " (N.º {$a->multifox_number})" : '') . " y pasó al cuadro de pagos por {$amount}.",
+                'intro' => "Contabilidad generó el anticipo {$ref} en Multifox" . ($a->multifox_number ? " (N.º {$a->multifox_number})" : '') . " y pasó al cuadro de pagos {$amount}.",
                 'commentLabel' => 'Observación de Contabilidad',
                 'cta' => 'Ver anticipo',
             ],
@@ -196,7 +197,7 @@ class AnticipoNotificationMail extends Mailable
             'Proveedor' => $a->contractor ? $a->contractor->name . ($a->contractor->nit ? " (NIT {$a->contractor->nit})" : '') : '—',
             'Proyecto' => trim(($a->project?->name ?? '—') . ($a->tower ? ' · ' . $a->tower->name : '')),
             'Cuenta de cobro' => "N.º {$a->document_number}",
-            'Valor' => '$' . number_format((float) $a->amount, 0, ',', '.'),
+            'Valor' => $a->amountLabel(),
             'Descripción' => $a->description,
             'Anticipo Multifox' => $a->multifox_number ? "N.º {$a->multifox_number}" : null,
             'Radicado por' => $a->creator?->name ?? '—',
