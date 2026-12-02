@@ -107,11 +107,11 @@ class Corte extends Model
     {
         $invoices = $this->relationLoaded('invoices') ? $this->invoices : $this->invoices()->get();
         $credited = $invoices->where('document_type', CorteInvoice::TYPE_NOTA_CREDITO)
-            ->pluck('related_document')->filter()->map(fn ($n) => mb_strtoupper(trim($n)));
+            ->pluck('related_document')->filter();
         $facturas = $invoices->where('document_type', '!=', CorteInvoice::TYPE_NOTA_CREDITO);
 
         return $facturas->isNotEmpty()
-            && $facturas->every(fn (CorteInvoice $i) => $credited->contains(mb_strtoupper(trim($i->invoice_number))));
+            && $facturas->every(fn (CorteInvoice $i) => $credited->contains(fn ($n) => CorteInvoice::sameNumber($n, $i->invoice_number)));
     }
 
     public static function codeFor(int $number): string

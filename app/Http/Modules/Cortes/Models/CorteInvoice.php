@@ -105,4 +105,38 @@ class CorteInvoice extends Model
     {
         return in_array($type, [self::TYPE_NOTA_CREDITO, self::TYPE_FACTURA_REEMPLAZO], true);
     }
+
+    // Prefijos con que se guarda el número al asociar desde Facturación ("FE 203", "C-C 15102026", "RE 8"), ya sin separadores
+    private const NUMBER_PREFIXES = ['FE', 'CC', 'RE', 'COT'];
+
+    /**
+     * Número sin mayúsculas/minúsculas ni separadores: "fe-203", "FE 203" y "FE203" quedan como "FE203".
+     */
+    public static function numberKey(?string $number): string
+    {
+        return preg_replace('/[\s\-\._#]+/u', '', mb_strtoupper(trim((string) $number)));
+    }
+
+    /**
+     * Dos números se refieren al mismo documento aunque uno traiga el prefijo del tipo y el otro no: la nota crédito
+     * puede decir "afecta a 203" y la factura estar guardada como "FE 203".
+     */
+    public static function sameNumber(?string $a, ?string $b): bool
+    {
+        $a = self::numberKey($a);
+        $b = self::numberKey($b);
+        if ($a === '' || $b === '') {
+            return false;
+        }
+        if ($a === $b) {
+            return true;
+        }
+        foreach (self::NUMBER_PREFIXES as $prefix) {
+            if ($a === $prefix . $b || $b === $prefix . $a) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

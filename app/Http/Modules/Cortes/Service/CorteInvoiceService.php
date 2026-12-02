@@ -72,9 +72,9 @@ class CorteInvoiceService
         $voided = $invoice->document_type === CorteInvoice::TYPE_NOTA_CREDITO
             ? $corte->invoices()->where('id', '!=', $invoice->id)
                 ->where('document_type', '!=', CorteInvoice::TYPE_NOTA_CREDITO)
-                ->whereRaw('UPPER(TRIM(invoice_number)) = ?', [mb_strtoupper(trim((string) $invoice->related_document))])
                 ->where(fn ($q) => $q->whereNull('accounting_status')->orWhere('accounting_status', '!=', CorteInvoice::ACCOUNTING_APROBADA))
                 ->get()
+                ->filter(fn (CorteInvoice $i) => CorteInvoice::sameNumber($i->invoice_number, $invoice->related_document))
             : collect();
         foreach ($voided as $anulada) {
             $anulada->update(['accounting_status' => CorteInvoice::ACCOUNTING_ANULADA]);

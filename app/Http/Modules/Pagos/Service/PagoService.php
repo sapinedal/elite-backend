@@ -229,9 +229,10 @@ class PagoService
 
         $related = $invoice->related_document
             ? PagoCuenta::where('corte_id', $corte->id)
-                ->where('document_number', $invoice->related_document)
                 ->where('status', '!=', self::STATUS_ANULADA)
-                ->first()
+                ->orderBy('id')
+                ->get()
+                ->first(fn (PagoCuenta $c) => CorteInvoice::sameNumber($c->document_number, $invoice->related_document))
             : null;
 
         if ($invoice->document_type === CorteInvoice::TYPE_NOTA_CREDITO) {
@@ -314,10 +315,11 @@ class PagoService
     {
         $related = $invoice->related_document
             ? PagoCuenta::where('corte_id', $invoice->corte_id)
-                ->whereRaw('UPPER(TRIM(document_number)) = ?', [mb_strtoupper(trim($invoice->related_document))])
                 ->where('status', '!=', self::STATUS_ANULADA)
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->first()
+                ->get()
+                ->first(fn (PagoCuenta $c) => CorteInvoice::sameNumber($c->document_number, $invoice->related_document))
             : null;
         if (!$related) {
             return null;
@@ -644,8 +646,9 @@ class PagoService
         }
 
         $related = $invoice->related_document
-            ? PagoCuenta::where('corte_id', $invoice->corte_id)->where('document_number', $invoice->related_document)
-                ->orderByDesc('id')->lockForUpdate()->first()
+            ? PagoCuenta::where('corte_id', $invoice->corte_id)
+                ->orderByDesc('id')->lockForUpdate()->get()
+                ->first(fn (PagoCuenta $c) => CorteInvoice::sameNumber($c->document_number, $invoice->related_document))
             : null;
 
         if ($invoice->document_type === CorteInvoice::TYPE_NOTA_CREDITO) {

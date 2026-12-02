@@ -89,7 +89,8 @@ class RegistroDeletionService
             $invoice = CorteInvoice::whereKey($invoice->id)->firstOrFail();
 
             $dependent = CorteInvoice::where('corte_id', $corte->id)->where('id', '!=', $invoice->id)
-                ->where('related_document', $invoice->invoice_number)->first();
+                ->whereNotNull('related_document')->get()
+                ->first(fn (CorteInvoice $i) => CorteInvoice::sameNumber($i->related_document, $invoice->invoice_number));
             if ($dependent) {
                 throw new InvalidArgumentException("La {$dependent->documentTypeLabel()} N.º {$dependent->invoice_number} afecta esta factura: elimínala primero.");
             }
@@ -100,8 +101,9 @@ class RegistroDeletionService
             // Sin la nota crédito, la factura que había anulado vuelve a esperar su cargue en Multifox
             if ($invoice->document_type === CorteInvoice::TYPE_NOTA_CREDITO && $invoice->related_document) {
                 CorteInvoice::where('corte_id', $corte->id)->where('accounting_status', CorteInvoice::ACCOUNTING_ANULADA)
-                    ->whereRaw('UPPER(TRIM(invoice_number)) = ?', [mb_strtoupper(trim($invoice->related_document))])
-                    ->update(['accounting_status' => null]);
+                    ->get()
+                    ->filter(fn (CorteInvoice $i) => CorteInvoice::sameNumber($i->invoice_number, $invoice->related_document))
+                    ->each(fn (CorteInvoice $i) => $i->update(['accounting_status' => null]));
             }
 
             $corte->history()->create([
