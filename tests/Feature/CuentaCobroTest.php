@@ -88,38 +88,47 @@ function cuentaMailTo(string $event, string $email): bool
     return Mail::sent(CuentaCobroNotificationMail::class, fn ($m) => $m->event === $event && $m->hasTo($email))->isNotEmpty();
 }
 
-test('SST exige adjunto; un tipo sin adjunto obligatorio se radica sin él', function () {
+test('SST exige adjunto; los indirectos siempre llevan anexo y una directa sin tipo que lo exija se radica sin él', function () {
     radicarCuenta(['attachment_tokens' => []])->assertStatus(422)
-        ->assertJsonPath('message', 'Las cuentas de cobro de SST requieren adjunto: Informe SST y soportes de seguridad social.');
+        ->assertJsonPath('message', 'Las cuentas de cobro de General / Indirectos requieren el archivo anexo.');
 
     radicarCuenta()->assertCreated()->assertJsonPath('data.code', 'CC-0001')->assertJsonCount(1, 'data.adjuntos');
-    radicarCuenta(['tipo_id' => $this->general->id, 'attachment_tokens' => []])->assertCreated();
+    radicarCuenta(['tipo_id' => $this->general->id, 'attachment_tokens' => []])->assertStatus(422);
+
+    $tower = \App\Http\Modules\Configuracion\Models\Tower::create(['project_id' => $this->project->id, 'name' => 'TORRE 1']);
+    radicarCuenta(['tipo_id' => $this->sst->id, 'tower_id' => $tower->id, 'attachment_tokens' => []])->assertStatus(422)
+        ->assertJsonPath('message', 'Las cuentas de cobro de SST requieren adjunto: Informe SST y soportes de seguridad social.');
+    radicarCuenta(['tipo_id' => $this->general->id, 'tower_id' => $tower->id, 'attachment_tokens' => []])->assertCreated();
 
     expect(CuentaCobro::first()->storage_path)->toBe('tecnica/Cuentas de Cobro/San Miguel/SST/CC-0001')
         ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_SUBMITTED, 'director@example.com'))->toBeTrue();
 });
 
-test('aprobada, Paula decide que no requiere Multifox y con la aprobación de Contabilidad pasa al cuadro de pagos', function () {
-    radicarCuenta()->assertCreated();
+test('indirecta: Director de Obra, Gerencia y Contabilidad, sin Multifox, y pasa al cuadro de pagos', function () {
+    radicarCuenta()->assertCreated()->assertJsonPath('data.is_directa', false);
     $cuenta = CuentaCobro::first();
     aprobarCuenta($cuenta);
 
-    expect($cuenta->fresh()->status)->toBe(CuentaCobroWorkflow::STATUS_PENDIENTE_REVISION)
-        ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_MULTIFOX_REVIEW, 'paula@example.com'))->toBeTrue()
+    $cuenta->refresh();
+    expect($cuenta->status)->toBe(CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE)
+        ->and($cuenta->current_step)->toBeNull()
+        ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_MULTIFOX_REVIEW, 'paula@example.com'))->toBeFalse()
+        ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_APPROVED, 'residente@example.com'))->toBeTrue()
+        ->and(Mail::sent(AccountingApprovalMail::class, fn ($m) => $m->event === AccountingApprovalMail::EVENT_PENDING && $m->hasTo('contador@example.com'))->isNotEmpty())->toBeTrue()
         ->and(PagoCuenta::count())->toBe(0);
 
-    // Solo Paula decide
-    $this->actingAs($this->residente)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox-decision", ['requires_multifox' => false])->assertStatus(422);
+    // Paula ya no interviene
+    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox-decision", ['requires_multifox' => false])->assertStatus(422);
 
-    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox-decision", ['requires_multifox' => false])
-        ->assertOk()->assertJsonPath('data.status', CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE);
-    expect(PagoCuenta::count())->toBe(0)
-        ->and(Mail::sent(AccountingApprovalMail::class, fn ($m) => $m->event === AccountingApprovalMail::EVENT_PENDING && $m->hasTo('contador@example.com'))->isNotEmpty())->toBeTrue();
+    $this->actingAs($this->residente)->getJson("/api/v1/cuentas-cobro/{$cuenta->id}")->assertOk()
+        ->assertJsonCount(3, 'data.progress')
+        ->assertJsonPath('data.progress.2.key', CuentaCobroWorkflow::STEP_APROBACION_CONTABLE)
+        ->assertJsonPath('data.progress.2.state', 'actual');
 
     aprobarContabilidad($cuenta);
 
     $pago = PagoCuenta::first();
-    expect($cuenta->fresh()->requires_multifox)->toBeFalse()
+    expect($cuenta->fresh()->requires_multifox)->toBeNull()
         ->and($pago->source_type)->toBe(PagoCuenta::SOURCE_CUENTA_COBRO)
         ->and($pago->cuenta_cobro_id)->toBe($cuenta->id)
         ->and((float) $pago->amount)->toBe(3500000.0)
@@ -127,11 +136,29 @@ test('aprobada, Paula decide que no requiere Multifox y con la aprobación de Co
         ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_IN_PAYMENTS, 'residente@example.com'))->toBeTrue();
 });
 
+test('un frente marcado como indirecto sigue el flujo de indirectos, no el del ERP', function () {
+    $tower = \App\Http\Modules\Configuracion\Models\Tower::create(['project_id' => $this->project->id, 'name' => 'INDIRECTOS', 'code' => 'IND', 'is_indirect' => true]);
+
+    $this->actingAs($this->residente)->getJson('/api/v1/cuentas-cobro/catalogs')->assertOk()
+        ->assertJsonPath('data.projects.1.towers.0.is_indirect', true);
+
+    radicarCuenta(['tipo_id' => $this->general->id, 'tower_id' => $tower->id, 'attachment_tokens' => []])->assertStatus(422);
+    radicarCuenta(['tipo_id' => $this->general->id, 'tower_id' => $tower->id])->assertCreated()->assertJsonPath('data.is_directa', false);
+    $cuenta = CuentaCobro::first();
+    aprobarCuenta($cuenta);
+
+    expect($cuenta->fresh()->status)->toBe(CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE)
+        ->and($cuenta->fresh()->current_step)->toBeNull()
+        ->and(cuentaMailTo(CuentaCobroNotificationMail::EVENT_STEP_PENDING, 'residente@example.com'))->toBeFalse();
+
+    aprobarContabilidad($cuenta);
+    expect(PagoCuenta::first()->frente)->toBe('INDIRECTOS');
+});
+
 test('Contabilidad confirma o corrige el valor con el que la cuenta pasa al cuadro de pagos', function () {
     radicarCuenta()->assertCreated();
     $cuenta = CuentaCobro::first();
     aprobarCuenta($cuenta);
-    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox-decision", ['requires_multifox' => false])->assertOk();
 
     $this->actingAs($this->contador)->getJson("/api/v1/cuentas-cobro/{$cuenta->id}")->assertOk()
         ->assertJsonPath('data.payable_amount', 3500000);
@@ -144,18 +171,42 @@ test('Contabilidad confirma o corrige el valor con el que la cuenta pasa al cuad
         ->and($cuenta->history()->where('comment', 'like', '%ajustó el valor%')->exists())->toBeTrue();
 });
 
-test('si requiere Multifox no pasa al cuadro de pagos hasta que se carga y Contabilidad lo aprueba', function () {
+test('si Contabilidad devuelve una indirecta, vuelve a quien la radicó y al reenviarla empieza con el Director de Obra', function () {
     radicarCuenta()->assertCreated();
     $cuenta = CuentaCobro::first();
     aprobarCuenta($cuenta);
 
+    $this->actingAs($this->contador)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/accounting", ['decision' => 'devolver', 'comment' => 'Revisar el valor'])
+        ->assertOk()->assertJsonPath('data.status', CuentaCobroWorkflow::STATUS_DEVUELTA)
+        ->assertJsonPath('data.can_resubmit', false)
+        ->assertJsonPath('message', 'Cuenta de cobro devuelta a quien la radicó.');
+    expect(cuentaMailTo(CuentaCobroNotificationMail::EVENT_RETURNED, 'residente@example.com'))->toBeTrue()
+        ->and(PagoCuenta::count())->toBe(0);
+
+    $this->actingAs($this->residente)->getJson("/api/v1/cuentas-cobro/{$cuenta->id}")->assertOk()
+        ->assertJsonPath('data.can_resubmit', true)
+        ->assertJsonPath('data.returned_stage_label', 'Aprobación Contabilidad')
+        ->assertJsonPath('data.progress.2.state', 'devuelto');
+
+    $this->actingAs($this->residente)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/resubmit", [
+        'tipo_id' => $this->sst->id, 'project_id' => $this->project->id, 'contractor_id' => $this->contractor->id,
+        'document_number' => 'C-C 12', 'amount' => 3400000,
+    ])->assertOk()->assertJsonPath('data.status', CuentaCobroWorkflow::STATUS_PENDIENTE_DIRECTOR);
+
+    aprobarCuenta($cuenta);
+    aprobarContabilidad($cuenta);
+    expect((float) PagoCuenta::first()->amount)->toBe(3400000.0);
+});
+
+test('una indirecta del flujo anterior que quedó en Multifox lo termina con Paula', function () {
+    radicarCuenta()->assertCreated();
+    $cuenta = CuentaCobro::first();
+    $cuenta->update(['status' => CuentaCobroWorkflow::STATUS_PENDIENTE_REVISION, 'current_stage' => null, 'approved_at' => now()]);
+
     $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox-decision", ['requires_multifox' => true])
         ->assertOk()->assertJsonPath('data.status', CuentaCobroWorkflow::STATUS_PENDIENTE_MULTIFOX);
-    expect(PagoCuenta::count())->toBe(0);
-
     $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox", ['multifox_number' => 'MF-900', 'upload_token' => (string) Str::uuid()])
         ->assertOk()->assertJsonPath('data.status', CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE);
-    expect(PagoCuenta::count())->toBe(0);
 
     // Contabilidad la devuelve: vuelve al cargue de Multifox y se avisa a Paula
     $this->actingAs($this->contador)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/accounting", ['decision' => 'devolver', 'comment' => 'Revisar el valor'])
@@ -163,29 +214,10 @@ test('si requiere Multifox no pasa al cuadro de pagos hasta que se carga y Conta
     expect($cuenta->fresh()->multifox_number)->toBeNull()
         ->and(Mail::sent(AccountingApprovalMail::class, fn ($m) => $m->event === AccountingApprovalMail::EVENT_RETURNED && $m->hasTo('paula@example.com'))->isNotEmpty())->toBeTrue();
 
-    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox", ['multifox_number' => 'MF-900', 'upload_token' => (string) Str::uuid()])
-        ->assertOk();
+    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox", ['multifox_number' => 'MF-900'])->assertOk();
     aprobarContabilidad($cuenta);
 
-    $cuenta->refresh();
-    expect($cuenta->multifox_number)->toBe('MF-900')
-        ->and($cuenta->multifox_file_path)->toStartWith($cuenta->storage_path . '/')
-        ->and(PagoCuenta::count())->toBe(1);
-
-    // No se vuelve a cargar
-    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox", ['multifox_number' => 'MF-901'])->assertStatus(422);
-});
-
-test('Paula puede cargar en Multifox directamente desde la revisión, sin soporte', function () {
-    radicarCuenta()->assertCreated();
-    $cuenta = CuentaCobro::first();
-    aprobarCuenta($cuenta);
-
-    $this->actingAs($this->paula)->postJson("/api/v1/cuentas-cobro/{$cuenta->id}/multifox", ['multifox_number' => 'MF-1'])->assertOk();
-    aprobarContabilidad($cuenta);
-
-    expect($cuenta->fresh()->requires_multifox)->toBeTrue()
-        ->and($cuenta->fresh()->multifox_file_path)->toBeNull()
+    expect($cuenta->fresh()->multifox_number)->toBe('MF-900')
         ->and(PagoCuenta::count())->toBe(1);
 });
 

@@ -432,9 +432,10 @@ class PagoService
         ]);
         $this->log($cuenta, PagoMovimiento::ACTION_CREADA, $user, $amount, "Cuenta de cobro {$cuentaCobro->code} "
             . match (true) {
-                $cuentaCobro->isDirecta() => 'liquidada en el ERP y aprobada por Contabilidad.',
+                $cuentaCobro->usesErpFlow() => 'liquidada en el ERP y aprobada por Contabilidad.',
                 (bool) $cuentaCobro->requires_multifox => "cargada en Multifox (N.º {$cuentaCobro->multifox_number}).",
-                default => 'aprobada (no requirió Multifox).',
+                $cuentaCobro->requires_multifox === false => 'aprobada (no requirió Multifox).',
+                default => 'aprobada por Contabilidad (General / Indirectos).',
             });
     }
 

@@ -21,7 +21,8 @@ class CuentaCobroHistory extends Model
     public const ACTION_DOCUMENTO = 'documento'; // Cuenta directa: cargue ERP, factura o liquidación ERP
     public const ACTION_DOCUMENTO_ELIMINADO = 'documento_eliminado'; // Factura (y liquidación) quitada por error
     public const ACTION_CONTABILIDAD_APROBADA = 'contabilidad_aprobada'; // Aprobada por Contabilidad: pasa al cuadro de pagos
-    public const ACTION_CONTABILIDAD_DEVUELTA = 'contabilidad_devuelta'; // Devuelta a Paula (Multifox)
+    public const ACTION_CONTABILIDAD_DEVUELTA = 'contabilidad_devuelta'; // Devuelta (liquidación ERP, quien la radicó o Multifox)
+    public const ACTION_FLUJO_INDIRECTO = 'flujo_indirecto'; // Pasó del cargue ERP a Contabilidad al marcar su frente como indirecto
     public const ACTION_ELIMINADA = 'eliminada'; // Cuenta de cobro eliminada por error
 
     protected $fillable = [

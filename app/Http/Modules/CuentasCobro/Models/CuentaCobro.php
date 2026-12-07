@@ -5,6 +5,7 @@ namespace App\Http\Modules\CuentasCobro\Models;
 use App\Http\Modules\Configuracion\Models\Project;
 use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Contratacion\Models\ContratacionContract;
+use App\Http\Modules\CuentasCobro\Service\CuentaCobroWorkflow;
 use App\Http\Modules\Ftra\Models\FtraContractor;
 use App\Http\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -116,12 +117,39 @@ class CuentaCobro extends Model
     }
 
     /**
-     * Directa: tiene frente (torre). Sigue el flujo de cortes y órdenes (ERP, factura, liquidación) en lugar de Multifox.
-     * Sin frente es General / Indirectos.
+     * Directa: tiene un frente (torre) que no es indirecto. Sigue el flujo de cortes y órdenes (ERP, factura,
+     * liquidación). Sin frente, o con un frente marcado como indirecto (ej. INDIRECTOS), es General / Indirectos:
+     * Director de Obra -> Gerencia -> Contabilidad.
      */
     public function isDirecta(): bool
     {
-        return $this->tower_id !== null;
+        if ($this->tower_id === null) {
+            return false;
+        }
+
+        $tower = $this->relationLoaded('tower') ? $this->getRelation('tower') : null;
+        if (!$tower || $tower->id !== $this->tower_id || !array_key_exists('is_indirect', $tower->getAttributes())) {
+            $tower = Tower::find($this->tower_id);
+        }
+
+        return !$tower?->is_indirect;
+    }
+
+    /**
+     * Pasó (o está pasando) por el cargue ERP / factura / liquidación. Las directas siempre; una indirecta solo si se
+     * radicó antes de que su frente se marcara como indirecto (su historial conserva esos pasos).
+     */
+    public function usesErpFlow(): bool
+    {
+        return $this->isDirecta() || $this->current_step !== null || $this->documents()->exists();
+    }
+
+    /**
+     * Flujo anterior de los indirectos (revisión y cargue de Multifox por Paula). Las nuevas ya no pasan por ahí.
+     */
+    public function usesMultifoxFlow(): bool
+    {
+        return $this->requires_multifox !== null || in_array($this->status, CuentaCobroWorkflow::MULTIFOX_STATUSES, true);
     }
 
     public function history()

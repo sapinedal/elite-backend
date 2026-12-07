@@ -41,6 +41,7 @@ class TowerController extends Controller
             $validated = $request->validate([
                 'name' => 'required|string|max:255',
                 'code' => 'nullable|string|max:50',
+            'is_indirect' => 'sometimes|boolean',
                 'description' => 'nullable|string',
                 ...TowerService::LAYOUT_RULES,
             ]);
@@ -74,6 +75,7 @@ class TowerController extends Controller
         $validated = $request->validate([
             'name' => 'sometimes|required|string|max:255',
             'code' => 'nullable|string|max:50',
+            'is_indirect' => 'sometimes|boolean',
             'description' => 'nullable|string',
             ...TowerService::LAYOUT_RULES,
         ]);

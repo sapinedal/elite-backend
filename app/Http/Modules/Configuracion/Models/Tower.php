@@ -12,12 +12,14 @@ class Tower extends Model
         'project_id',
         'name',
         'code',
+        'is_indirect',
         'description',
         'floors',
         'apartments_per_floor',
     ];
 
     protected $casts = [
+        'is_indirect' => 'boolean',
         'floors' => 'integer',
         'apartments_per_floor' => 'integer',
     ];

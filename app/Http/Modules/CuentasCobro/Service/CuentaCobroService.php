@@ -3,6 +3,7 @@
 namespace App\Http\Modules\CuentasCobro\Service;
 
 use App\Http\Modules\Configuracion\Models\Project;
+use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Contratacion\Models\ContratacionContract;
 use App\Http\Modules\CuentasCobro\Models\CuentaCobro;
 use App\Http\Modules\CuentasCobro\Models\CuentaCobroAdjunto;
@@ -21,13 +22,15 @@ use InvalidArgumentException;
 /**
  * Cuentas de cobro:
  *
- *   Radicada (con adjuntos si el tipo los exige) -> Director de Obra -> Gerencia -> Paula decide:
- *     - no requiere Multifox: pasa a la aprobación de Contabilidad
- *     - requiere Multifox: pasa a la aprobación de Contabilidad cuando se carga en Multifox
- *   Contabilidad la aprueba (cuadro de pagos) o la devuelve a Paula.
+ *   General / Indirectos (sin frente o con un frente indirecto): radicada con la cuenta de cobro y al menos un anexo
+ *     -> Director de Obra -> Gerencia -> Contabilidad -> cuadro de pagos. Si Contabilidad la devuelve, vuelve a quien
+ *     la radicó para corregirla y reenviarla (empieza de nuevo con el Director de Obra).
  *
- * Las directas (con frente) después de Gerencia siguen: Cargue ERP -> Factura (Facturas del mes) -> Liquidación ERP
- * -> Contabilidad (si la devuelve, vuelve a la liquidación) -> cuadro de pagos.
+ *   Directas (con frente) después de Gerencia siguen: Cargue ERP -> Factura (Facturas del mes) -> Liquidación ERP
+ *     -> Contabilidad (si la devuelve, vuelve a la liquidación) -> cuadro de pagos.
+ *
+ * Las indirectas radicadas antes de este cambio pueden estar en la revisión / cargue de Multifox de Paula: ese tramo
+ * se conserva para ellas (usesMultifoxFlow).
  */
 class CuentaCobroService
 {
@@ -55,7 +58,7 @@ class CuentaCobroService
         return [
             'tipo:id,name,requires_attachment',
             'project:id,name',
-            'tower:id,name',
+            'tower:id,name,is_indirect',
             'contract:id,contract_code',
             'contractor:id,name,nit',
             'creator:id,name',
@@ -69,7 +72,7 @@ class CuentaCobroService
         $projects = Project::query()
             ->where('is_active', true)
             ->when($projectIds !== null, fn ($q) => $q->whereIn('id', $projectIds))
-            ->with(['towers' => fn ($q) => $q->orderBy('name')->select('id', 'project_id', 'name')])
+            ->with(['towers' => fn ($q) => $q->orderBy('name')->select('id', 'project_id', 'name', 'is_indirect')])
             ->orderBy('name')
             ->get(['id', 'name']);
 
@@ -79,7 +82,7 @@ class CuentaCobroService
             'projects' => $projects->map(fn (Project $project) => [
                 'id' => $project->id,
                 'name' => $project->name,
-                'towers' => $project->towers->map(fn ($tower) => ['id' => $tower->id, 'name' => $tower->name])->values(),
+                'towers' => $project->towers->map(fn ($tower) => ['id' => $tower->id, 'name' => $tower->name, 'is_indirect' => (bool) $tower->is_indirect])->values(),
             ])->values(),
             'contracts' => ContratacionContract::query()->accessibleBy($user)->orderBy('contract_code')
                 ->get(['id', 'project_id', 'contract_code', 'contractor_name']),
@@ -229,13 +232,13 @@ class CuentaCobroService
 
     /**
      * Radica la cuenta de cobro con sus archivos ya subidos a S3 y la deja pendiente del Director de Obra.
-     * Si el tipo exige adjunto (ej. SST, Gestión ambiental), al menos uno es obligatorio.
+     * Las indirectas siempre llevan al menos un anexo; las directas, si el tipo lo exige (ej. SST, Gestión ambiental).
      */
     public function createCuenta(array $data, User $user): CuentaCobro
     {
         $tipo = $this->tipos->assertUsable(CuentaCobroTipo::find($data['tipo_id']));
         $project = $this->accessibleProject($data['project_id'], $user);
-        $this->assertAttachments($tipo, count($data['attachment_tokens'] ?? []));
+        $this->assertAttachments($tipo, count($data['attachment_tokens'] ?? []), $this->isIndirectLocation($data['tower_id'] ?? null));
         $firstStage = CuentaCobroWorkflow::firstStage();
 
         $cuenta = DB::transaction(function () use ($data, $user, $tipo, $project, $firstStage) {
@@ -277,12 +280,12 @@ class CuentaCobroService
 
             if ($decision === 'aprobar') {
                 $nextStage = CuentaCobroWorkflow::nextStage($stage);
-                // Con la última aprobación: la directa pasa al cargue ERP; la de General / Indirectos, a Multifox
+                // Con la última aprobación: la directa pasa al cargue ERP; la de General / Indirectos, a Contabilidad
                 $firstStep = CuentaCobroWorkflow::firstStep();
                 $cuenta->update(match (true) {
                     (bool) $nextStage => ['status' => CuentaCobroWorkflow::STAGES[$nextStage]['status'], 'current_stage' => $nextStage],
                     $cuenta->isDirecta() => ['status' => CuentaCobroWorkflow::STEPS[$firstStep]['status'], 'current_stage' => null, 'current_step' => $firstStep, 'approved_at' => now()],
-                    default => ['status' => CuentaCobroWorkflow::STATUS_PENDIENTE_REVISION, 'current_stage' => null, 'approved_at' => now()],
+                    default => ['status' => CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE, 'current_stage' => null, 'current_step' => null, 'approved_at' => now()],
                 });
                 $this->log($cuenta, CuentaCobroHistory::ACTION_APROBADO, $user, $stage, $comment);
             } else {
@@ -296,6 +299,13 @@ class CuentaCobroService
         $decision === 'aprobar'
             ? $this->notifications->approved($cuenta, $stage, $comment)
             : $this->notifications->returned($cuenta, $stage, (string) $comment);
+
+        if ($cuenta->status === CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE) {
+            $this->accounting->pending('cuentas_cobro', $cuenta->project_id, [
+                ...$this->accountingPayload($cuenta),
+                'pending_intro' => "Gerencia aprobó la cuenta de cobro {$cuenta->reference()} (General / Indirectos).",
+            ], $comment);
+        }
 
         return $cuenta;
     }
@@ -312,7 +322,7 @@ class CuentaCobroService
 
         $tipo = $this->tipos->assertUsable(CuentaCobroTipo::find($data['tipo_id']));
         $this->accessibleProject($data['project_id'], $user);
-        $this->assertAttachments($tipo, $cuenta->adjuntos()->count() + count($data['attachment_tokens'] ?? []));
+        $this->assertAttachments($tipo, $cuenta->adjuntos()->count() + count($data['attachment_tokens'] ?? []), $this->isIndirectLocation($data['tower_id'] ?? null));
 
         $file = !empty($data['upload_token']) ? $this->storage->claimFile($data['upload_token'], $user, $cuenta->storage_path) : [];
         $firstStage = CuentaCobroWorkflow::firstStage();
@@ -423,8 +433,10 @@ class CuentaCobroService
     }
 
     /**
-     * Contabilidad aprueba la cuenta (pasa al cuadro de pagos) o la devuelve a Paula: si se había cargado en Multifox
-     * vuelve al cargue (con el número y el soporte limpios); si no requería Multifox, vuelve a la revisión.
+     * Contabilidad aprueba la cuenta (pasa al cuadro de pagos) o la devuelve:
+     *   - directa: a la liquidación ERP;
+     *   - indirecta: a quien la radicó (la corrige y la reenvía; empieza de nuevo con el Director de Obra);
+     *   - indirecta del flujo anterior (Multifox): a Paula, al cargue o a la revisión.
      * Al aprobar, Contabilidad confirma (o corrige) el valor con el que pasa a cuentas por pagar; si no lo envía,
      * se usa el de la factura asociada (directas) o, en su defecto, el valor radicado.
      */
@@ -452,12 +464,21 @@ class CuentaCobroService
                 $this->moveToPayments($cuenta, $user);
                 $this->log($cuenta, CuentaCobroHistory::ACTION_CONTABILIDAD_APROBADA, $user, CuentaCobroWorkflow::STEP_APROBACION_CONTABLE,
                     'Aprobada por Contabilidad. Pasa al cuadro de pagos.' . ($comment ? " {$comment}" : ''));
-            } elseif ($cuenta->isDirecta() && $cuenta->documents()->where('step', CuentaCobroWorkflow::STEP_LIQUIDACION)->exists()) {
+            } elseif ($cuenta->usesErpFlow() && $cuenta->documents()->where('step', CuentaCobroWorkflow::STEP_LIQUIDACION)->exists()) {
                 // Directa: vuelve a la liquidación ERP; el documento anterior queda en el historial (y su archivo en S3)
                 $cuenta->documents()->where('step', CuentaCobroWorkflow::STEP_LIQUIDACION)->delete();
                 $cuenta->update(['status' => CuentaCobroWorkflow::STATUS_PENDIENTE_LIQUIDACION, 'current_step' => CuentaCobroWorkflow::STEP_LIQUIDACION]);
                 $this->log($cuenta, CuentaCobroHistory::ACTION_CONTABILIDAD_DEVUELTA, $user, CuentaCobroWorkflow::STEP_APROBACION_CONTABLE,
                     "Devuelta por Contabilidad a la liquidación ERP. {$comment}");
+            } elseif (!$cuenta->usesMultifoxFlow()) {
+                $cuenta->update([
+                    'status' => CuentaCobroWorkflow::STATUS_DEVUELTA,
+                    'current_stage' => null,
+                    'current_step' => null,
+                    'returned_stage' => CuentaCobroWorkflow::STEP_APROBACION_CONTABLE,
+                ]);
+                $this->log($cuenta, CuentaCobroHistory::ACTION_CONTABILIDAD_DEVUELTA, $user, CuentaCobroWorkflow::STEP_APROBACION_CONTABLE,
+                    "Devuelta por Contabilidad a quien la radicó. {$comment}");
             } else {
                 $loaded = $cuenta->requires_multifox && $cuenta->multifox_number;
                 $cuenta->update($loaded
@@ -481,6 +502,8 @@ class CuentaCobroService
 
         if ($decision === 'aprobar') {
             $this->notifications->inPayments($cuenta, $comment);
+        } elseif ($cuenta->status === CuentaCobroWorkflow::STATUS_DEVUELTA) {
+            $this->notifications->returned($cuenta, CuentaCobroWorkflow::STEP_APROBACION_CONTABLE, (string) $comment);
         } elseif ($cuenta->current_step === CuentaCobroWorkflow::STEP_LIQUIDACION) {
             $erp = $this->accounting->usersWith([CuentaCobroWorkflow::PERMISSION_ERP], $cuenta->project_id)->push($liquidacionEmail)->push($cuenta->creator?->email);
             $this->accounting->returned('cuentas_cobro', $cuenta->project_id, $erp, [...$this->accountingPayload($cuenta), 'returned_to' => 'Liquidación ERP', 'tabs' => ['pending' => 'accounting_approval', 'returned' => 'erp']], (string) $comment, $user->name);
@@ -498,7 +521,7 @@ class CuentaCobroService
      */
     public function payableAmount(CuentaCobro $cuenta): float
     {
-        $invoiceAmount = $cuenta->isDirecta()
+        $invoiceAmount = $cuenta->usesErpFlow()
             ? $cuenta->documents()->where('step', CuentaCobroWorkflow::STEP_FACTURA)->latest('id')->value('amount')
             : null;
 
@@ -516,7 +539,7 @@ class CuentaCobroService
             throw new InvalidArgumentException('Indica el valor de la cuenta de cobro: con él pasa a cuentas por pagar.');
         }
 
-        $invoice = $cuenta->isDirecta()
+        $invoice = $cuenta->usesErpFlow()
             ? $cuenta->documents()->where('step', CuentaCobroWorkflow::STEP_FACTURA)->latest('id')->first()
             : null;
         if ($invoice && (float) $invoice->amount !== $amount) {
@@ -534,7 +557,7 @@ class CuentaCobroService
 
     protected function accountingPayload(CuentaCobro $cuenta): array
     {
-        $cuenta->loadMissing(['tipo:id,name', 'project:id,name', 'tower:id,name', 'contractor:id,name,nit', 'contract:id,contract_code', 'creator:id,name']);
+        $cuenta->loadMissing(['tipo:id,name', 'project:id,name', 'tower:id,name,is_indirect', 'contractor:id,name,nit', 'contract:id,contract_code', 'creator:id,name']);
 
         return [
             'module' => 'Cuentas de cobro',
@@ -543,8 +566,8 @@ class CuentaCobroService
                 'Cuenta de cobro' => $cuenta->code,
                 'Tipo' => $cuenta->tipo?->name,
                 'N.º documento' => $cuenta->document_number,
-                'N.º Multifox' => $cuenta->isDirecta() ? null : ($cuenta->multifox_number ?? ($cuenta->requires_multifox === false ? 'No requiere' : null)),
-                ...($cuenta->isDirecta() ? collect(CuentaCobroWorkflow::STEPS)->mapWithKeys(fn (array $step, string $key) => [
+                'N.º Multifox' => $cuenta->usesMultifoxFlow() ? ($cuenta->multifox_number ?? ($cuenta->requires_multifox === false ? 'No requiere' : null)) : null,
+                ...($cuenta->usesErpFlow() ? collect(CuentaCobroWorkflow::STEPS)->mapWithKeys(fn (array $step, string $key) => [
                     $step['label'] => $cuenta->documents()->where('step', $key)->latest('id')->value('number'),
                 ])->all() : []),
                 'Valor' => '$' . number_format((float) $cuenta->amount, 0, ',', '.'),
@@ -554,7 +577,7 @@ class CuentaCobroService
             ],
             'cta_url' => config('cuentas_cobro.frontend_url') . '/app/contratacion/cuentas-cobro?cuenta=' . $cuenta->id,
             // Pestaña que abre el botón del correo según a quién le llega
-            'tabs' => ['pending' => 'accounting_approval', 'returned' => 'multifox'],
+            'tabs' => ['pending' => 'accounting_approval', 'returned' => $cuenta->usesMultifoxFlow() ? 'multifox' : 'mine'],
         ];
     }
 
@@ -609,8 +632,11 @@ class CuentaCobroService
         }, array_keys(CuentaCobroWorkflow::STAGES));
 
         $done = in_array($cuenta->status, [CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE, CuentaCobroWorkflow::STATUS_EN_PAGOS], true);
-        if ($cuenta->isDirecta()) {
+        if ($cuenta->usesErpFlow()) {
             return [...$steps, ...$this->directSteps($cuenta, $done), $this->accountingStep($cuenta, $history)];
+        }
+        if (!$cuenta->usesMultifoxFlow()) {
+            return [...$steps, $this->accountingStep($cuenta, $history)];
         }
         $final = $history->whereIn('action', [CuentaCobroHistory::ACTION_SIN_MULTIFOX, CuentaCobroHistory::ACTION_MULTIFOX])->last();
         $steps[] = [
@@ -669,6 +695,7 @@ class CuentaCobroService
             'state' => match (true) {
                 $cuenta->status === CuentaCobroWorkflow::STATUS_EN_PAGOS => 'aprobado',
                 $cuenta->status === CuentaCobroWorkflow::STATUS_PENDIENTE_APROBACION_CONTABLE => 'actual',
+                $cuenta->status === CuentaCobroWorkflow::STATUS_DEVUELTA && $cuenta->returned_stage === CuentaCobroWorkflow::STEP_APROBACION_CONTABLE => 'devuelto',
                 (in_array($cuenta->status, CuentaCobroWorkflow::MULTIFOX_STATUSES, true) || $cuenta->current_step === CuentaCobroWorkflow::STEP_LIQUIDACION)
                     && $accounting?->action === CuentaCobroHistory::ACTION_CONTABILIDAD_DEVUELTA => 'devuelto',
                 default => 'pendiente',
@@ -754,12 +781,23 @@ class CuentaCobroService
         $this->pagos->registerFromCuentaCobro($cuenta, $user);
     }
 
-    protected function assertAttachments(CuentaCobroTipo $tipo, int $count): void
+    protected function assertAttachments(CuentaCobroTipo $tipo, int $count, bool $indirect = false): void
     {
+        if ($indirect && $count === 0) {
+            throw new InvalidArgumentException('Las cuentas de cobro de General / Indirectos requieren el archivo anexo.');
+        }
         if ($tipo->requires_attachment && $count === 0) {
             throw new InvalidArgumentException("Las cuentas de cobro de {$tipo->name} requieren adjunto"
                 . ($tipo->attachment_hint ? ": {$tipo->attachment_hint}." : '.'));
         }
+    }
+
+    /**
+     * General / Indirectos: sin frente o con un frente marcado como indirecto.
+     */
+    protected function isIndirectLocation(?int $towerId): bool
+    {
+        return $towerId === null || (bool) Tower::whereKey($towerId)->value('is_indirect');
     }
 
     protected function attach(CuentaCobro $cuenta, array $tokens, User $user): void
@@ -829,8 +867,10 @@ class CuentaCobroService
             'current_stage' => $cuenta->current_stage,
             'current_stage_label' => CuentaCobroWorkflow::stageLabel($cuenta->current_stage),
             'returned_stage_label' => CuentaCobroWorkflow::stageLabel($cuenta->returned_stage),
-            // Directa (con frente): Cargue ERP -> Factura -> Liquidación ERP en lugar de Multifox
+            // Directa (frente no indirecto): Cargue ERP -> Factura -> Liquidación ERP. Indirecta: directo a Contabilidad
             'is_directa' => $cuenta->isDirecta(),
+            'uses_erp_flow' => $cuenta->usesErpFlow(),
+            'uses_multifox_flow' => $cuenta->usesMultifoxFlow(),
             'current_step' => $cuenta->current_step,
             'current_step_label' => $cuenta->current_step ? CuentaCobroWorkflow::STEPS[$cuenta->current_step]['label'] : null,
             'current_step_number_label' => $cuenta->current_step ? CuentaCobroWorkflow::STEPS[$cuenta->current_step]['number_label'] : null,

@@ -20,9 +20,9 @@ use Throwable;
  * |---------------------------------|-------------------------------------------------------------|
  * | Radicada / reenviada            | Director de Obra (debe aprobar) · Residente (confirma)      |
  * | Aprobada por Director           | Gerencia (debe aprobar) · Residente (avance)                |
- * | Aprobada por Gerencia           | Paula (decide Multifox) · Residente + Director              |
+ * | Aprobada por Gerencia           | Directa: paso ERP · Indirecta: Contabilidad · Residente + Director |
  * | Directa: paso pendiente         | Residente (+ cuentas_cobro.cargar_erp en ERP / liquidación) |
- * | Devuelta                        | Residente (+ Director si la devolvió Gerencia)              |
+ * | Devuelta                        | Residente (+ Director si la devolvió Gerencia; también Contabilidad en indirectas) |
  * | En cuadro de pagos              | Residente + aprobadores                                     |
  *
  * Paula = quien tiene correos.cuentas_cobro.multifox. En TODOS va en copia correos.cuentas_cobro.copia.
@@ -53,10 +53,11 @@ class CuentaCobroNotificationService
             return;
         }
 
-        // Directa: sigue el cargue ERP (residente o cuentas_cobro.cargar_erp); General / Indirectos: Paula decide Multifox
-        $cuenta->isDirecta()
-            ? $this->stepPending($cuenta, $comment)
-            : $this->send($cuenta, CuentaCobroNotificationMail::EVENT_MULTIFOX_REVIEW, $this->cortes->multifoxRecipients('correos.cuentas_cobro.multifox', $cuenta->project_id), CuentaCobroWorkflow::STEP_MULTIFOX, $comment);
+        // Directa: sigue el cargue ERP (residente o cuentas_cobro.cargar_erp). General / Indirectos pasa a Contabilidad:
+        // ese aviso lo envía CuentaCobroService (AccountingApprovalNotifier).
+        if ($cuenta->current_step) {
+            $this->stepPending($cuenta, $comment);
+        }
         $this->send($cuenta, CuentaCobroNotificationMail::EVENT_APPROVED, $this->creator($cuenta)->merge($this->previousReviewers($cuenta, $stage)), $stage, $comment);
     }
 

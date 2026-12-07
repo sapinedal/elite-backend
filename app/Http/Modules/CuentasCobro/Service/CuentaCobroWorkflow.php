@@ -8,10 +8,13 @@ use App\Http\Modules\Users\Models\User;
 /**
  * Definición del flujo de cuentas de cobro, en un solo lugar.
  *
- *   Radicada -> Director de Obra -> Gerencia -> Paula (¿requiere Multifox?)
- *                     \__________________\___ Devuelta     |-- No -> Aprobación de Contabilidad -> Cuadro de pagos
- *                                                          '-- Sí -> Pendiente Multifox -> (cargada) -> Aprobación de Contabilidad -> Cuadro de pagos
- *   Si Contabilidad la devuelve, vuelve a Paula (revisión o cargue de Multifox).
+ * General / Indirectos (sin frente, o con un frente marcado como indirecto):
+ *
+ *   Radicada (cuenta + anexo) -> Director de Obra -> Gerencia -> Aprobación de Contabilidad -> Cuadro de pagos
+ *                                      \__________\_____________________\___ Devuelta (a quien la radicó)
+ *
+ * Las indirectas radicadas antes pasaban por Paula (¿requiere Multifox?) antes de Contabilidad; las que sigan en ese
+ * tramo lo terminan igual (estados pendiente_revision / pendiente_multifox).
  *
  * Las cuentas directas (con frente / torre) siguen el flujo de cortes y órdenes en lugar de Multifox:
  *

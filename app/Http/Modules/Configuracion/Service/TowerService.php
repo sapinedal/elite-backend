@@ -24,6 +24,7 @@ class TowerService
             'project_id' => $projectId,
             'name' => $data['name'],
             'code' => $data['code'] ?? null,
+            'is_indirect' => (bool) ($data['is_indirect'] ?? false),
             'description' => $data['description'] ?? null,
             'floors' => $data['floors'] ?? null,
             'apartments_per_floor' => $data['apartments_per_floor'] ?? null,

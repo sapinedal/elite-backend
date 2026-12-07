@@ -16,6 +16,7 @@ use App\Http\Modules\CuentasCobro\Request\SaveCuentaCobroTipoRequest;
 use App\Http\Modules\CuentasCobro\Request\StoreCuentaCobroRequest;
 use App\Http\Modules\CuentasCobro\Service\CuentaCobroService;
 use App\Http\Modules\CuentasCobro\Service\CuentaCobroTipoService;
+use App\Http\Modules\CuentasCobro\Service\CuentaCobroWorkflow;
 use App\Services\RegistroDeletionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -173,7 +174,8 @@ class CuentaCobroController extends Controller
 
             return $this->respond($cuenta, $request, match (true) {
                 $decision === 'aprobar' => 'Cuenta de cobro aprobada: pasó al cuadro de pagos.',
-                $cuenta->isDirecta() => 'Cuenta de cobro devuelta a la liquidación ERP.',
+                $cuenta->status === CuentaCobroWorkflow::STATUS_DEVUELTA => 'Cuenta de cobro devuelta a quien la radicó.',
+                $cuenta->current_step !== null => 'Cuenta de cobro devuelta a la liquidación ERP.',
                 default => 'Cuenta de cobro devuelta a Multifox.',
             });
         });

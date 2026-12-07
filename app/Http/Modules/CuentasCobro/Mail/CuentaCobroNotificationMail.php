@@ -158,9 +158,9 @@ class CuentaCobroNotificationMail extends Mailable
                 'badge' => 'Aprobada',
                 'tone' => 'success',
                 'intro' => "La cuenta de cobro {$ref} de {$supplier} por {$amount} completó las aprobaciones del Director de Obra y Gerencia. "
-                    . ($c->isDirecta()
+                    . ($c->current_step
                         ? 'Sigue el cargue en el ERP, la factura y la liquidación ERP antes de la aprobación de Contabilidad.'
-                        : 'Se revisará si requiere Multifox antes de pasar al cuadro de pagos.'),
+                        : 'Pasa a la aprobación de Contabilidad antes del cuadro de pagos.'),
                 'commentLabel' => 'Comentario de Gerencia',
                 'cta' => 'Ver cuenta de cobro',
             ],
@@ -190,8 +190,12 @@ class CuentaCobroNotificationMail extends Mailable
                 'badge' => 'En cuadro de pagos',
                 'tone' => 'success',
                 'intro' => "La cuenta de cobro {$ref} de {$supplier} pasó al cuadro de pagos por {$amount}"
-                    . ($c->isDirecta() ? ' después de la liquidación ERP y la aprobación de Contabilidad.' : '')
-                    . ($c->isDirecta() ? '' : ($c->requires_multifox ? ' después de cargarse en Multifox' . ($c->multifox_number ? " (N.º {$c->multifox_number})" : '') . '.' : ' (no requirió Multifox).')),
+                    . match (true) {
+                        $c->usesErpFlow() => ' después de la liquidación ERP y la aprobación de Contabilidad.',
+                        (bool) $c->requires_multifox => ' después de cargarse en Multifox' . ($c->multifox_number ? " (N.º {$c->multifox_number})" : '') . '.',
+                        $c->requires_multifox === false => ' (no requirió Multifox).',
+                        default => ' después de la aprobación de Contabilidad.',
+                    },
                 'commentLabel' => 'Observación',
                 'cta' => 'Ver cuenta de cobro',
             ],
