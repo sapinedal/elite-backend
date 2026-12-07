@@ -68,6 +68,9 @@ class TaskService
             $statsQuery3 = clone $query;
             $totalCount = $statsQuery3->count();
 
+            // Vencidas = abiertas cuya fecha programada de fin ya pasó (antes de hoy)
+            $overdueCount = $this->scopeOverdue(clone $query)->count();
+
             // Ahora aplicamos los filtros específicos de tarjetas (Estado y Prioridad)
             $this->applyCardFilters($query, $filters);
 
@@ -91,6 +94,7 @@ class TaskService
                     'completed' => intval($statusCounts->get('Completada', 0)),
                     'waiting' => intval($statusCounts->get('En espera', 0)),
                     'critical' => $p0Count,
+                    'overdue' => $overdueCount,
                 ]
             ];
         }
@@ -115,6 +119,7 @@ class TaskService
      * - 'status' admite varios estados (array o lista separada por comas): "En espera,En progreso".
      * - 'priority' admite una o varias prioridades del mismo modo.
      * - Si se filtra por P0 (Críticas) sin elegir estados, se excluyen las completadas.
+     * - 'overdue' = true deja solo las vencidas: no completadas y con fecha programada de fin antes de hoy.
      */
     private function applyCardFilters($query, array $filters): void
     {
@@ -130,6 +135,20 @@ class TaskService
         } elseif (in_array('P0', $priorities, true)) {
             $query->where('status', '!=', 'Completada');
         }
+
+        if (filter_var($filters['overdue'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $this->scopeOverdue($query);
+        }
+    }
+
+    /**
+     * Tareas vencidas: siguen abiertas y su fecha programada de fin es anterior a hoy.
+     */
+    private function scopeOverdue($query)
+    {
+        return $query->where('status', '!=', 'Completada')
+                     ->whereNotNull('scheduled_end_date')
+                     ->whereDate('scheduled_end_date', '<', Carbon::today('America/Bogota')->toDateString());
     }
 
     /**

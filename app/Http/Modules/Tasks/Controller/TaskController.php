@@ -27,7 +27,7 @@ class TaskController extends Controller
      */
     public function index(Request $request)
     {
-        $filters = $request->only(['status', 'priority', 'area_id', 'responsible_id', 'search', 'page', 'per_page', 'paginate']);
+        $filters = $request->only(['status', 'priority', 'area_id', 'responsible_id', 'search', 'overdue', 'page', 'per_page', 'paginate']);
         $projectId = $request->attributes->get(ResolveActiveProject::ATTRIBUTE);
         $tasks = $this->taskService->listTasks($request->user(), $projectId, $filters);
         
