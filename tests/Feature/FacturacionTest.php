@@ -495,17 +495,31 @@ test('al asociar solo se listan los cortes aprobados sin factura y las órdenes 
         ->and(collect($targets['ordenes'])->pluck('id')->all())->toBe([$porFacturar->id]);
 });
 
-test('el reembolso se asocia como la factura: a un corte aprobado o a una orden', function () {
-    $invoice = uploadInvoice(['document_type' => 'reembolso', 'invoice_number' => '12']);
-    expect($invoice->documentNumber())->toBe('RE 12');
+test('el reembolso es indirecto: no va a obra y pasa a cuentas por pagar con la aprobación contable', function () {
+    \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'facturacion.aprobar_indirecto', 'guard_name' => 'web']);
+    $analista = makeUser();
+    $analista->givePermissionTo('facturacion.aprobar_indirecto');
 
+    $invoice = uploadInvoice(['document_type' => 'reembolso', 'invoice_number' => '12', 'amount' => 500]);
+    expect($invoice->documentNumber())->toBe('RE 12')
+        ->and($invoice->status)->toBe(FacturacionInvoice::STATUS_PENDIENTE_CONTABLE)
+        ->and($invoice->amount)->toBeNull();
+
+    // No queda pendiente de obra ni se asocia a un corte
     $corte = makeCorte($this->residente);
+    $this->actingAs($this->residente)->getJson('/api/v1/facturacion?scope=pending')->assertOk()->assertJsonPath('counts.pending', 0);
     $this->actingAs($this->residente)
         ->postJson("/api/v1/facturacion/{$invoice->id}/associate", ['target_type' => 'corte', 'target_id' => $corte->id])
-        ->assertOk();
+        ->assertStatus(422);
+    expect($corte->fresh()->status)->not->toBe(CorteWorkflow::STATUS_FACTURADO);
 
-    expect(CorteInvoice::first()->document_type)->toBe(CorteInvoice::TYPE_FACTURA_INICIAL)
-        ->and($corte->fresh()->status)->toBe(CorteWorkflow::STATUS_FACTURADO);
+    $this->actingAs($analista)->postJson("/api/v1/facturacion/{$invoice->id}/approve-indirecto", ['amount' => 250000])->assertOk();
+    $cuenta = \App\Http\Modules\Pagos\Models\PagoCuenta::first();
+    expect($invoice->fresh()->status)->toBe(FacturacionInvoice::STATUS_PROCESADA)
+        ->and($cuenta->document_number)->toBe('RE 12')
+        ->and($cuenta->frente)->toBe('INDIRECTOS')
+        ->and($cuenta->concept)->toStartWith('Reembolso')
+        ->and((float) $cuenta->amount)->toBe(250000.0);
 });
 
 test('la cotización se radica como anticipo del contrato y otra factura lo legaliza', function () {

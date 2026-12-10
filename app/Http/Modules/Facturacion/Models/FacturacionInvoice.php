@@ -45,10 +45,10 @@ class FacturacionInvoice extends Model
 
     /**
      * Tipos con su etiqueta, el prefijo con el que se nombran en la carpeta (FE 335, C-C 49) y el tipo
-     * equivalente en las facturas del corte. Cualquier documento (salvo el indirecto) se asocia a corte, orden, cuenta de
+     * equivalente en las facturas del corte. Cualquier documento (salvo el indirecto y el reembolso) se asocia a corte, orden, cuenta de
      * cobro o anticipo; en el corte la cotización entra como factura inicial.
      * El indirecto no se asocia a nada en obra: se carga sin valor y, cuando el analista contable lo aprueba con el
-     * valor, pasa a cuentas por pagar.
+     * valor, pasa a cuentas por pagar. El reembolso siempre es indirecto: sigue ese mismo flujo.
      */
     public const DOCUMENT_TYPES = [
         self::TYPE_FACTURA => ['label' => 'Factura electrónica', 'prefix' => 'FE', 'corte_type' => CorteInvoice::TYPE_FACTURA_INICIAL],
@@ -175,11 +175,12 @@ class FacturacionInvoice extends Model
     }
 
     /**
-     * El indirecto no pide asociarse a corte, orden ni entrada: al cargarlo pasa a cuentas por pagar.
+     * El indirecto no pide asociarse a corte, orden ni entrada: se carga sin valor y, con la aprobación del analista
+     * contable, pasa a cuentas por pagar. Los reembolsos siempre son indirectos: siguen el mismo flujo, no van a obra.
      */
     public static function isIndirecto(?string $type): bool
     {
-        return $type === self::TYPE_INDIRECTO;
+        return in_array($type, [self::TYPE_INDIRECTO, self::TYPE_REEMBOLSO], true);
     }
 
     /**
@@ -187,7 +188,7 @@ class FacturacionInvoice extends Model
      */
     public static function fitsOrden(?string $type): bool
     {
-        return in_array($type, [self::TYPE_FACTURA, self::TYPE_CUENTA_COBRO, self::TYPE_REEMBOLSO], true);
+        return in_array($type, [self::TYPE_FACTURA, self::TYPE_CUENTA_COBRO], true);
     }
 
     /**

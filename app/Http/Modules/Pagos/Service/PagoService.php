@@ -471,7 +471,7 @@ class PagoService
             'supplier_nit' => $invoice->contractor?->nit,
             'supplier_name' => $invoice->contractor?->name ?? $invoice->supplier_name,
             'document_number' => $invoice->documentNumber(),
-            'concept' => 'Indirecto' . ($invoice->observation ? ". {$invoice->observation}" : ''),
+            'concept' => $invoice->documentTypeLabel() . ($invoice->observation ? ". {$invoice->observation}" : ''),
             'amount' => $amount,
             'status' => self::STATUS_PENDIENTE,
             'created_by' => $user->id,
