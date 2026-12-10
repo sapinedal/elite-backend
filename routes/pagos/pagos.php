@@ -19,5 +19,6 @@ Route::prefix('pagos')->middleware('auth:sanctum')->group(function () {
     Route::get('/{cuenta}', [PagoController::class, 'show']);
     Route::post('/{cuenta}/unschedule', [PagoController::class, 'unschedule']);
     Route::post('/{cuenta}/pay', [PagoController::class, 'pay'])->middleware('permission:pagos.pagar');
+    Route::post('/{cuenta}/amount', [PagoController::class, 'updateAmount'])->middleware('permission:pagos.editar_valor');
     Route::post('/{cuenta}/annul', [PagoController::class, 'annul'])->middleware('permission:pagos.registrar');
 });

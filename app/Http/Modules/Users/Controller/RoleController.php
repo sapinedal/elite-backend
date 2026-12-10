@@ -169,7 +169,7 @@ class RoleController extends Controller
             ],
             'pagos' => [
                 'title' => 'Cuentas por Pagar',
-                'description' => 'Cuadro de pagos: priorización, registro de pagos y abonos con trazabilidad',
+                'description' => 'Cuadro de pagos: priorización, registro de pagos y abonos, corrección del valor de facturas, con trazabilidad',
                 'permissions' => []
             ],
             'correos' => [

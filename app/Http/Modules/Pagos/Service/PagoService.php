@@ -91,6 +91,19 @@ class PagoService
         return $user->can('pagos.registrar');
     }
 
+    public function canEditAmount(User $user): bool
+    {
+        return $user->can('pagos.editar_valor');
+    }
+
+    /**
+     * Una cuenta vigente (no pagada ni anulada) a la que se le puede corregir el valor.
+     */
+    protected static function isAmountEditable(PagoCuenta $cuenta): bool
+    {
+        return !in_array($cuenta->status, [self::STATUS_PAGADA, self::STATUS_ANULADA], true);
+    }
+
     public function canView(User $user): bool
     {
         return $user->can('pagos.ver') || $this->canPrioritize($user);
@@ -126,6 +139,7 @@ class PagoService
             'can_prioritize' => $this->canPrioritize($user),
             'can_pay' => $this->canPay($user),
             'can_register' => $this->canRegister($user),
+            'can_edit_amount' => $this->canEditAmount($user),
         ];
     }
 
@@ -600,6 +614,45 @@ class PagoService
     }
 
     /**
+     * Corrige el valor de la factura de una cuenta vigente (ej. se cargó con un valor errado). El nuevo valor no puede
+     * quedar por debajo de lo ya pagado más las notas crédito. Queda en el historial con el valor anterior y el motivo.
+     */
+    public function updateAmount(PagoCuenta $cuenta, float $amount, string $comment, User $user): PagoCuenta
+    {
+        if (!$this->canEditAmount($user)) {
+            throw new InvalidArgumentException('No tienes permiso para editar el valor de las facturas.');
+        }
+
+        return DB::transaction(function () use ($cuenta, $amount, $comment, $user) {
+            $cuenta = PagoCuenta::whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
+            if (!self::isAmountEditable($cuenta)) {
+                throw new InvalidArgumentException('Solo se puede editar el valor de cuentas que no estén pagadas ni anuladas.');
+            }
+
+            $amount = round($amount, 2);
+            $previous = (float) $cuenta->amount;
+            $minimum = round((float) $cuenta->paid_amount + (float) $cuenta->adjustments, 2);
+            if ($amount <= 0 || $amount < $minimum) {
+                throw new InvalidArgumentException('El valor debe ser mayor a cero y no menor a lo ya pagado más las notas crédito ($'
+                    . number_format($minimum, 0, ',', '.') . ').');
+            }
+            if ($amount === round($previous, 2)) {
+                throw new InvalidArgumentException('El valor nuevo es igual al actual.');
+            }
+
+            $cuenta->amount = $amount;
+            $this->recomputeStatus($cuenta);
+            $cuenta->save();
+
+            $this->log($cuenta, PagoMovimiento::ACTION_VALOR_EDITADO, $user, $amount,
+                'Valor modificado de $' . number_format($previous, 0, ',', '.') . ' a $' . number_format($amount, 0, ',', '.')
+                . '. Motivo: ' . trim($comment));
+
+            return $cuenta;
+        });
+    }
+
+    /**
      * Anula una cuenta manual o indirecta sin pagos (ej. registrada por error).
      */
     public function annul(PagoCuenta $cuenta, string $comment, User $user): PagoCuenta
@@ -827,6 +880,7 @@ class PagoService
             'can_pay' => $c->status === self::STATUS_PRIORIZADA && $this->canPay($user),
             'can_annul' => self::isAnnullable($c) && (float) $c->paid_amount <= 0
                 && $c->status !== self::STATUS_ANULADA && $this->canRegister($user),
+            'can_edit_amount' => self::isAmountEditable($c) && $this->canEditAmount($user),
         ];
 
         if ($withDetail) {

@@ -177,6 +177,23 @@ class PagoController extends Controller
         });
     }
 
+    public function updateAmount(Request $request, PagoCuenta $cuenta): JsonResponse
+    {
+        if (!$this->pagos->canAccess($cuenta, $request->user())) {
+            return $this->forbidden();
+        }
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'min:1'],
+            'comment' => ['required', 'string', 'max:1000'],
+        ], ['comment.required' => 'Indica el motivo del cambio de valor.'], ['amount' => 'valor']);
+
+        return $this->attempt('editar el valor', function () use ($request, $cuenta, $data) {
+            $cuenta = $this->pagos->updateAmount($cuenta, (float) $data['amount'], $data['comment'], $request->user());
+
+            return response()->json(['status' => 'success', 'message' => 'Valor de la factura actualizado.', 'data' => $this->pagos->getCuenta($cuenta, $request->user())]);
+        });
+    }
+
     public function annul(Request $request, PagoCuenta $cuenta): JsonResponse
     {
         if (!$this->pagos->canAccess($cuenta, $request->user())) {

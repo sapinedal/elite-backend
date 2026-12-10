@@ -117,6 +117,7 @@ class PermissionSeeder extends Seeder
             'pagos.priorizar', // También por cargo, ver config/pagos.php
             'pagos.pagar',
             'pagos.registrar', // Cargue manual de cuentas
+            'pagos.editar_valor', // Corregir el valor de una factura ya en cuentas por pagar
 
             'configuracion.ver',
             'configuracion.editar',

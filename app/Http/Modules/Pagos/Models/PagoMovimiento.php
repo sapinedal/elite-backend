@@ -22,6 +22,7 @@ class PagoMovimiento extends Model
     public const ACTION_NOTA_CREDITO = 'nota_credito';
     public const ACTION_REEMPLAZO = 'reemplazo';
     public const ACTION_ANULADA = 'anulada';
+    public const ACTION_VALOR_EDITADO = 'valor_editado';
 
     protected $fillable = [
         'cuenta_id',
