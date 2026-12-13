@@ -23,6 +23,7 @@ Route::prefix('v1')->group(function () {
     require __DIR__ . '/cuentas_cobro/cuentas_cobro.php';
     require __DIR__ . '/pagos/pagos.php';
     require __DIR__ . '/obra/obra.php';
+    require __DIR__ . '/pilas/pilas.php';
     
 });
 

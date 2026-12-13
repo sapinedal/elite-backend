@@ -1,0 +1,31 @@
+<?php
+
+namespace App\Http\Modules\Pilas\Models;
+
+use App\Http\Modules\Users\Models\User;
+use Illuminate\Database\Eloquent\Model;
+
+/** Avance de excavación de una jornada: cota alcanzada y avance neto. */
+class PileProgressLog extends Model
+{
+    protected $table = 'pile_progress_logs';
+
+    protected $fillable = ['pile_id', 'date', 'depth_start', 'depth_end', 'advance', 'notes', 'user_id'];
+
+    protected $casts = [
+        'date' => 'date:Y-m-d',
+        'depth_start' => 'float',
+        'depth_end' => 'float',
+        'advance' => 'float',
+    ];
+
+    public function pile()
+    {
+        return $this->belongsTo(Pile::class);
+    }
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+}

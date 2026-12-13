@@ -29,6 +29,12 @@ class Tower extends Model
         return $this->belongsTo(Project::class, 'project_id');
     }
 
+    /** Pilas de cimentación de la torre (Seguimiento de pilas). */
+    public function piles()
+    {
+        return $this->hasMany(\App\Http\Modules\Pilas\Models\Pile::class, 'tower_id');
+    }
+
     /** La torre tiene pisos y apartamentos configurados (las etapas como Urbanismo no). */
     public function hasUnits(): bool
     {

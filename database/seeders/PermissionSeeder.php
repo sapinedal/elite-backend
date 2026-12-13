@@ -28,6 +28,12 @@ class PermissionSeeder extends Seeder
             'obra.editar',
             'obra.eliminar',
 
+            // Seguimiento de pilas
+            'pilas.ver',
+            'pilas.registrar',
+            'pilas.vaciado',
+            'pilas.parametrizar',
+
             // Bitácora de Tareas
             'bitacora.ver',
             'bitacora.crear',
@@ -180,6 +186,9 @@ class PermissionSeeder extends Seeder
             'obra.crear',
             'obra.editar',
             'obra.eliminar',
+            'pilas.ver',
+            'pilas.registrar',
+            'pilas.vaciado',
             'ftra.ver',
             'ftra.crear',
             'ftra.editar',
