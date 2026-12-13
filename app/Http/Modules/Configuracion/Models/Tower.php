@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class Tower extends Model
 {
+    use \App\Http\Modules\Auditoria\Concerns\Auditable;
+
     protected $table = 'towers';
 
     protected $fillable = [
@@ -57,4 +59,22 @@ class Tower extends Model
 
         return ctype_digit($apartment) && $index >= 1 && $index <= $this->apartments_per_floor;
     }
+
+    // ---------------------------------------------------------------- Auditoría
+
+    public function auditModule(): string { return 'configuracion'; }
+
+    public function auditNoun(): string { return 'el centro de costos'; }
+
+    public function auditLabel(): string { return (string) $this->name; }
+
+    public function auditFieldLabels(): array
+    {
+        return [
+            'name' => 'Nombre', 'code' => 'Código', 'is_indirect' => 'Indirecto', 'description' => 'Descripción',
+            'floors' => 'Pisos', 'apartments_per_floor' => 'Apartamentos por piso',
+        ];
+    }
+
+    public function auditContext(): array { return ['project_id' => $this->project_id, 'tower_id' => $this->id]; }
 }

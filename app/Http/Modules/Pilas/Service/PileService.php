@@ -2,6 +2,7 @@
 
 namespace App\Http\Modules\Pilas\Service;
 
+use App\Http\Modules\Auditoria\Service\AuditService;
 use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Pilas\Models\Pile;
 use App\Http\Modules\Pilas\Models\PileLayout;
@@ -61,14 +62,25 @@ class PileService
     public function towerDashboard(Tower $tower): array
     {
         $layout = PileLayout::where('tower_id', $tower->id)->first();
-        $piles = Pile::where('tower_id', $tower->id)->with(['logs', 'pour'])->orderBy('code')->get();
         $today = Carbon::today()->toDateString();
+
+        // Indicadores de las jornadas calculados en la base de datos: no se traen todos los registros
+        // de excavación, solo un resumen por pila (la consulta se repite cada vez que la vista se refresca).
+        $logs = fn () => PileProgressLog::query()->whereColumn('pile_progress_logs.pile_id', 'piles.id');
+        $piles = Pile::where('tower_id', $tower->id)
+            ->select('piles.*')
+            ->selectSub($logs()->selectRaw('count(distinct date)'), 'agg_working_days')
+            ->selectSub($logs()->selectRaw('coalesce(sum(advance), 0)')->whereDate('date', $today), 'agg_today_advance')
+            ->selectSub($logs()->selectRaw('max(date)'), 'agg_last_date')
+            ->with('pour:id,pile_id,date,actual_volume')
+            ->orderBy('code')
+            ->get();
 
         $rows = $piles->map(fn (Pile $p) => $this->pileSummary($p));
 
         $targetMeters = $piles->sum('target_depth');
         $dugMeters = $piles->sum('current_depth');
-        $todayMeters = $piles->flatMap->logs->filter(fn ($l) => $l->date->toDateString() === $today)->sum('advance');
+        $todayMeters = $rows->sum('today_advance');
         $byStatus = collect(array_keys(Pile::STATUSES))->mapWithKeys(fn ($s) => [$s => $piles->where('status', $s)->count()]);
 
         return [
@@ -99,7 +111,26 @@ class PileService
             ],
             'templates' => collect(self::TEMPLATES)->map(fn ($class, $key) => ['key' => $key, 'label' => $class::LABEL])->values(),
             'statuses' => Pile::STATUSES,
+            'version' => $this->towerVersion($tower),
         ];
+    }
+
+    /**
+     * Huella de los datos de la torre. La vista la consulta cada pocos segundos y solo vuelve a
+     * pedir el tablero completo cuando cambia (alguien registró, corrigió o parametrizó algo).
+     */
+    public function towerVersion(Tower $tower): string
+    {
+        $stamp = fn ($query, string $table) => $query->selectRaw("count(*) as c, max({$table}.updated_at) as u")->first()?->only(['c', 'u']);
+        $pileIds = Pile::select('id')->where('tower_id', $tower->id);
+
+        return md5(json_encode([
+            $stamp(Pile::query()->where('tower_id', $tower->id), 'piles'),
+            $stamp(PileProgressLog::query()->whereIn('pile_id', $pileIds), 'pile_progress_logs'),
+            $stamp(PilePour::query()->whereIn('pile_id', $pileIds), 'pile_pours'),
+            $stamp(PileStratum::query()->where('tower_id', $tower->id), 'pile_strata'),
+            $stamp(PileLayout::query()->where('tower_id', $tower->id), 'pile_layouts'),
+        ]));
     }
 
     public function pileDetail(Pile $pile): array
@@ -129,12 +160,22 @@ class PileService
     /** Datos de la pila con sus indicadores calculados. */
     public function pileSummary(Pile $pile): array
     {
-        $logs = $pile->relationLoaded('logs') ? $pile->logs : $pile->logs()->get();
         $pour = $pile->relationLoaded('pour') ? $pile->pour : $pile->pour()->first();
+
+        if (array_key_exists('agg_working_days', $pile->getAttributes())) {
+            // Resumen calculado en la consulta del tablero
+            $workingDays = (int) $pile->getAttribute('agg_working_days');
+            $todayAdvance = (float) $pile->getAttribute('agg_today_advance');
+            $lastDate = $pile->getAttribute('agg_last_date') ? substr((string) $pile->getAttribute('agg_last_date'), 0, 10) : null;
+        } else {
+            $logs = $pile->relationLoaded('logs') ? $pile->logs : $pile->logs()->get();
+            $workingDays = $logs->map(fn ($l) => $l->date->toDateString())->unique()->count();
+            $todayAdvance = (float) $logs->filter(fn ($l) => $l->date->isToday())->sum('advance');
+            $lastDate = $logs->last()?->date->toDateString();
+        }
 
         $depth = (float) $pile->current_depth;
         $target = (float) $pile->target_depth;
-        $workingDays = $logs->map(fn ($l) => $l->date->toDateString())->unique()->count();
         $avg = $workingDays > 0 ? $depth / $workingDays : 0;
         $remaining = max(0, $target - $depth);
         $etaDays = null;
@@ -165,14 +206,14 @@ class PileService
             'status' => $pile->status,
             'status_label' => Pile::STATUSES[$pile->status] ?? $pile->status,
             'started_at' => $pile->started_at?->toDateString(),
-            'last_date' => $logs->last()?->date->toDateString(),
+            'last_date' => $lastDate,
             'working_days' => $workingDays,
             'avg_m_per_day' => round($avg, 2),
             'eta_days' => $etaDays,
             'eta_date' => $etaDate,
             'theoretical_volume' => $pile->theoreticalVolume(),
             'poured_at' => $pour?->date->toDateString(),
-            'today_advance' => round($logs->filter(fn ($l) => $l->date->isToday())->sum('advance'), 2),
+            'today_advance' => round($todayAdvance, 2),
         ];
     }
 
@@ -209,6 +250,7 @@ class PileService
             ]);
 
             $this->recompute($pile);
+            $this->audit('progress_added', "Registró el avance del {$data['date']}: " . self::m($current) . ' → ' . self::m($depthEnd) . ' (+' . self::m($depthEnd - $current) . ')' . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
 
             return $log;
         });
@@ -241,8 +283,13 @@ class PileService
             if (isset($data['depth_end'])) {
                 $this->assertDepth($pile, (float) $data['depth_end'], 0);
             }
+            $date = $log->date->toDateString();
             $log->fill(array_intersect_key($data, array_flip(['date', 'depth_end', 'notes'])))->save();
+            $changes = AuditService::diff($log, ['date' => 'Fecha', 'depth_end' => 'Cota alcanzada', 'notes' => 'Observaciones']);
             $this->recompute($pile, true);
+            if ($changes) {
+                $this->audit('progress_updated', "Corrigió el avance del {$date}", $pile, $changes);
+            }
         });
     }
 
@@ -254,6 +301,7 @@ class PileService
         DB::transaction(function () use ($log, $pile) {
             $log->delete();
             $this->recompute($pile);
+            $this->audit('progress_deleted', "Eliminó el avance del {$log->date->toDateString()}: " . self::m($log->depth_start) . ' → ' . self::m($log->depth_end) . ' (+' . self::m($log->advance) . ')', $pile);
         });
     }
 
@@ -307,6 +355,8 @@ class PileService
                 'user_id' => $user->id,
             ]);
             $this->recompute($pile);
+            $this->audit('pour_added', "Registró el vaciado del {$data['date']}: {$pour->actual_volume} m³ reales / {$pour->theoretical_volume} m³ teóricos"
+                . ($pour->remision ? ", remisión {$pour->remision}" : '') . ($pour->supplier ? ", {$pour->supplier}" : ''), $pile);
 
             return $pour;
         });
@@ -315,25 +365,180 @@ class PileService
     public function deletePour(Pile $pile): void
     {
         DB::transaction(function () use ($pile) {
+            $pour = $pile->pour()->first();
             $pile->pour()->delete();
             $this->recompute($pile);
+            if ($pour) {
+                $this->audit('pour_deleted', "Eliminó el vaciado del {$pour->date->toDateString()} ({$pour->actual_volume} m³, remisión " . ($pour->remision ?: '—') . ')', $pile);
+            }
         });
     }
 
     // ---------------------------------------------------------------- Parametrización
 
+    /** Campos de la pila que se pueden parametrizar. */
+    private const PILE_FIELDS = [
+        'code', 'name', 'axis_x', 'axis_y', 'x', 'y', 'type', 'shaft_d', 'bell_d', 'casing_d', 'target_depth', 'bell_start_depth',
+    ];
+
+    public function createPile(Tower $tower, array $data): Pile
+    {
+        $layout = PileLayout::where('tower_id', $tower->id)->first();
+        $this->assertUniqueCode($tower->id, $data['code']);
+
+        $pile = new Pile([
+            'target_depth' => $layout?->default_target_depth ?? 19.5,
+            'bell_start_depth' => $layout?->default_bell_start_depth ?? 18,
+            ...array_intersect_key($data, array_flip(self::PILE_FIELDS)),
+            'tower_id' => $tower->id,
+            'current_depth' => 0,
+            'status' => Pile::STATUS_PENDING,
+        ]);
+        $this->assertBell($pile);
+        $pile->save();
+        $this->audit('created', "Creó la pila {$pile->code} ({$pile->type}, fuste Ø{$pile->shaft_d}, campana Ø" . ($pile->bell_d ?? '—') . ", X {$pile->x} / Y {$pile->y})", $pile);
+
+        return $pile;
+    }
+
     public function updatePile(Pile $pile, array $data): void
     {
+        if (isset($data['code']) && $data['code'] !== $pile->code) {
+            $this->assertUniqueCode($pile->tower_id, $data['code'], $pile->id);
+        }
+
         DB::transaction(function () use ($pile, $data) {
-            $pile->fill(array_intersect_key($data, array_flip([
-                'name', 'type', 'shaft_d', 'bell_d', 'casing_d', 'target_depth', 'bell_start_depth',
-            ])));
-            if ($pile->bell_start_depth > $pile->target_depth) {
-                throw ValidationException::withMessages(['bell_start_depth' => 'El inicio de campana no puede ser mayor que la cota de diseño.']);
-            }
+            $pile->fill(array_intersect_key($data, array_flip(self::PILE_FIELDS)));
+            $this->assertBell($pile);
             $pile->save();
+            $changes = AuditService::diff($pile, self::PILE_LABELS);
             $this->recompute($pile);
+            if ($changes) {
+                $this->audit('updated', "Modificó la pila {$pile->code}", $pile, $changes);
+            }
         });
+    }
+
+    /** Elimina una pila mal creada. Si ya tiene excavación o vaciado registrados no se permite. */
+    public function deletePile(Pile $pile): void
+    {
+        if ($pile->logs()->exists() || $pile->pour()->exists()) {
+            throw ValidationException::withMessages(['pile' => "La pila {$pile->code} ya tiene avance registrado; elimina primero sus registros."]);
+        }
+        $pile->delete();
+        $this->audit('deleted', "Eliminó la pila {$pile->code} (X {$pile->x} / Y {$pile->y})", $pile);
+    }
+
+    /**
+     * Ejes de la planta. Se ordenan por posición y la cota entre ejes se calcula sola.
+     * Las pilas conservan sus coordenadas.
+     */
+    public function updateAxes(Tower $tower, array $axesX, array $axesY): PileLayout
+    {
+        $normalize = function (array $axes): array {
+            $sorted = collect($axes)->map(fn ($a) => ['name' => trim($a['name']), 'pos' => round((float) $a['pos'], 3)])->sortBy('pos')->values();
+            $names = $sorted->pluck('name');
+            if ($names->duplicates()->isNotEmpty()) {
+                throw ValidationException::withMessages(['axes' => 'Hay ejes con el mismo nombre: ' . $names->duplicates()->unique()->implode(', ') . '.']);
+            }
+
+            return $sorted->map(fn ($a, $i) => [
+                ...$a,
+                'dim' => isset($sorted[$i + 1]) ? number_format($sorted[$i + 1]['pos'] - $a['pos'], 2, '.', '') : '',
+            ])->all();
+        };
+
+        $current = PileLayout::where('tower_id', $tower->id)->first();
+        $text = fn (?array $axes) => collect($axes ?? [])->map(fn ($a) => "{$a['name']}@{$a['pos']}")->implode(', ') ?: null;
+        $x = $normalize($axesX);
+        $y = $normalize($axesY);
+        $changes = array_values(array_filter([
+            $text($current?->axes_x) !== $text($x) ? ['field' => 'axes_x', 'label' => 'Ejes (letras)', 'old' => $text($current?->axes_x), 'new' => $text($x)] : null,
+            $text($current?->axes_y) !== $text($y) ? ['field' => 'axes_y', 'label' => 'Ejes (números)', 'old' => $text($current?->axes_y), 'new' => $text($y)] : null,
+        ]));
+
+        $layout = PileLayout::updateOrCreate(['tower_id' => $tower->id], ['axes_x' => $x, 'axes_y' => $y]);
+        if ($changes) {
+            $this->audit('axes_updated', 'Actualizó los ejes de la planta (' . count($x) . ' + ' . count($y) . ')', $tower, $changes);
+        }
+
+        return $layout;
+    }
+
+    /** Copia ejes, perfil geotécnico y pilas (sin avance) de otra torre a una torre sin pilas. */
+    public function copyGeometry(Tower $target, Tower $source): int
+    {
+        if ($source->id === $target->id) {
+            throw ValidationException::withMessages(['source_tower_id' => 'Elige una torre distinta.']);
+        }
+        if (Pile::where('tower_id', $target->id)->exists()) {
+            throw ValidationException::withMessages(['source_tower_id' => "{$target->name} ya tiene pilas cargadas."]);
+        }
+        $piles = Pile::where('tower_id', $source->id)->get();
+        if ($piles->isEmpty()) {
+            throw ValidationException::withMessages(['source_tower_id' => "{$source->name} no tiene pilas para copiar."]);
+        }
+
+        return DB::transaction(function () use ($target, $source, $piles) {
+            $layout = PileLayout::where('tower_id', $source->id)->first();
+            PileLayout::updateOrCreate(['tower_id' => $target->id], [
+                'axes_x' => $layout?->axes_x ?? [],
+                'axes_y' => $layout?->axes_y ?? [],
+                'default_target_depth' => $layout?->default_target_depth ?? 19.5,
+                'default_bell_start_depth' => $layout?->default_bell_start_depth ?? 18,
+                'template' => $layout?->template,
+            ]);
+
+            PileStratum::where('tower_id', $target->id)->delete();
+            foreach (PileStratum::where('tower_id', $source->id)->orderBy('sort')->get() as $s) {
+                PileStratum::create([...$s->only(['name', 'depth_start', 'depth_end', 'color', 'pattern', 'sort']), 'tower_id' => $target->id]);
+            }
+
+            foreach ($piles as $p) {
+                Pile::create([
+                    ...$p->only(self::PILE_FIELDS),
+                    'tower_id' => $target->id,
+                    'current_depth' => 0,
+                    'status' => Pile::STATUS_PENDING,
+                ]);
+            }
+
+            $this->audit('geometry_copied', "Copió la planta de {$source->name}: {$piles->count()} pilas, ejes y perfil geotécnico", $target);
+
+            return $piles->count();
+        });
+    }
+
+    /** Borra la geometría de la torre para volver a cargarla. Solo si nada tiene avance registrado. */
+    public function clearGeometry(Tower $tower): void
+    {
+        $pileIds = Pile::where('tower_id', $tower->id)->pluck('id');
+        if (PileProgressLog::whereIn('pile_id', $pileIds)->exists() || PilePour::whereIn('pile_id', $pileIds)->exists()) {
+            throw ValidationException::withMessages(['tower' => 'La torre ya tiene avance registrado; no se puede borrar su geometría.']);
+        }
+
+        DB::transaction(function () use ($tower) {
+            $count = Pile::where('tower_id', $tower->id)->count();
+            $this->audit('geometry_cleared', "Borró la planta de cimentación ({$count} pilas, ejes y estratos) para volver a cargarla", $tower);
+            Pile::where('tower_id', $tower->id)->delete();
+            PileStratum::where('tower_id', $tower->id)->delete();
+            PileLayout::where('tower_id', $tower->id)->delete();
+        });
+    }
+
+    private function assertUniqueCode(int $towerId, string $code, ?int $ignoreId = null): void
+    {
+        $exists = Pile::where('tower_id', $towerId)->where('code', $code)->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists();
+        if ($exists) {
+            throw ValidationException::withMessages(['code' => "Ya existe una pila {$code} en esta torre."]);
+        }
+    }
+
+    private function assertBell(Pile $pile): void
+    {
+        if ($pile->bell_start_depth > $pile->target_depth) {
+            throw ValidationException::withMessages(['bell_start_depth' => 'El inicio de campana no puede ser mayor que la cota de diseño.']);
+        }
     }
 
     /** Aplica la cota de diseño y el inicio de campana a todas las pilas de la torre. */
@@ -350,6 +555,7 @@ class PileService
                 $pile->forceFill(['target_depth' => $target, 'bell_start_depth' => $bellStart])->save();
                 $this->recompute($pile);
             }
+            $this->audit('depths_applied', "Aplicó cota de diseño {$target} m e inicio de campana {$bellStart} m a las {$piles->count()} pilas", $tower);
 
             return $piles->count();
         });
@@ -366,6 +572,14 @@ class PileService
         }
 
         DB::transaction(function () use ($tower, $sorted) {
+            $before = PileStratum::where('tower_id', $tower->id)->orderBy('sort')->get()
+                ->map(fn ($s) => "{$s->name} ({$s->depth_start}–{$s->depth_end})")->implode('; ');
+            $after = $sorted->map(fn ($s) => "{$s['name']} ({$s['depth_start']}–{$s['depth_end']})")->implode('; ');
+            if ($before !== $after) {
+                $this->audit('strata_updated', "Actualizó el perfil geotécnico ({$sorted->count()} estratos)", $tower, [
+                    ['field' => 'strata', 'label' => 'Estratos', 'old' => $before ?: null, 'new' => $after ?: null],
+                ]);
+            }
             PileStratum::where('tower_id', $tower->id)->delete();
             foreach ($sorted as $i => $s) {
                 PileStratum::create([
@@ -412,8 +626,34 @@ class PileService
                 ]);
             }
 
+            $this->audit('geometry_loaded', 'Cargó la planta desde la plantilla «' . $class::LABEL . '»: ' . count($class::piles()) . ' pilas, ' . count($layout['axes_x']) . ' + ' . count($layout['axes_y']) . ' ejes', $tower);
+
             return count($class::piles());
         });
+    }
+
+    // ---------------------------------------------------------------- Auditoría
+
+    /** Etiquetas de los campos de la pila en el historial. */
+    private const PILE_LABELS = [
+        'code' => 'Código', 'name' => 'Nombre', 'axis_x' => 'Ejes (letra)', 'axis_y' => 'Ejes (número)', 'x' => 'X (m)', 'y' => 'Y (m)',
+        'type' => 'Tipo', 'shaft_d' => 'Ø fuste', 'bell_d' => 'Ø campana', 'casing_d' => 'Ø camisa',
+        'target_depth' => 'Cota de diseño', 'bell_start_depth' => 'Inicio de campana',
+    ];
+
+    private function audit(string $action, string $description, Pile|Tower $subject, ?array $changes = null): void
+    {
+        $tower = $subject instanceof Pile ? Tower::find($subject->tower_id) : $subject;
+        AuditService::record('pilas', $action, $description, $subject, [
+            'project_id' => $tower?->project_id,
+            'tower_id' => $tower?->id,
+            'subject_label' => $subject instanceof Pile ? "Pila {$subject->code} · {$tower?->name}" : $tower?->name,
+        ], $changes);
+    }
+
+    private static function m(float $v): string
+    {
+        return number_format($v, 2, '.', '') . ' m';
     }
 
     // ---------------------------------------------------------------- Reglas

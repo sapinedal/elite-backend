@@ -131,22 +131,101 @@ class PileController extends Controller
 
     // ---------------------------------------------------------------- Parametrización
 
-    public function updatePile(Request $request, Pile $pile): JsonResponse
+    /** Reglas de los datos de una pila; en la edición todos son opcionales. */
+    private function pileRules(bool $creating): array
     {
-        $this->service->assertTowerAccess($request->user(), $pile->tower);
-        $data = $request->validate([
+        $req = $creating ? 'required' : 'sometimes';
+
+        return [
+            'code' => "{$req}|string|max:20",
             'name' => 'sometimes|nullable|string|max:255',
+            'axis_x' => 'sometimes|nullable|string|max:20',
+            'axis_y' => 'sometimes|nullable|string|max:20',
+            'x' => "{$req}|numeric|min:-50|max:500",
+            'y' => "{$req}|numeric|min:-50|max:500",
             'type' => 'sometimes|nullable|string|max:20',
-            'shaft_d' => 'sometimes|numeric|min:0.1|max:10',
+            'shaft_d' => "{$req}|numeric|min:0.1|max:10",
             'bell_d' => 'sometimes|nullable|numeric|min:0.1|max:10',
             'casing_d' => 'sometimes|nullable|numeric|min:0.1|max:10',
             'target_depth' => 'sometimes|numeric|min:0.5|max:100',
             'bell_start_depth' => 'sometimes|numeric|min:0|max:100',
-        ]);
+        ];
+    }
+
+    public function storePile(Request $request, Tower $tower): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+        $data = $request->validate($this->pileRules(true));
+        $data['code'] = strtoupper(trim($data['code']));
+
+        $pile = $this->service->createPile($tower, $data);
+
+        return response()->json(['message' => "Pila {$pile->code} creada.", 'data' => $this->service->pileDetail($pile->fresh())], 201);
+    }
+
+    public function updatePile(Request $request, Pile $pile): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $pile->tower);
+        $data = $request->validate($this->pileRules(false));
+        if (isset($data['code'])) {
+            $data['code'] = strtoupper(trim($data['code']));
+        }
 
         $this->service->updatePile($pile, $data);
 
         return response()->json(['message' => 'Pila actualizada.', 'data' => $this->service->pileDetail($pile->fresh())]);
+    }
+
+    public function destroyPile(Request $request, Pile $pile): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $pile->tower);
+        $this->service->deletePile($pile);
+
+        return response()->json(['message' => "Pila {$pile->code} eliminada."]);
+    }
+
+    public function updateAxes(Request $request, Tower $tower): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+        $data = $request->validate([
+            'axes_x' => 'present|array|max:60',
+            'axes_x.*.name' => 'required|string|max:10',
+            'axes_x.*.pos' => 'required|numeric|min:-50|max:500',
+            'axes_y' => 'present|array|max:60',
+            'axes_y.*.name' => 'required|string|max:10',
+            'axes_y.*.pos' => 'required|numeric|min:-50|max:500',
+        ]);
+
+        $layout = $this->service->updateAxes($tower, $data['axes_x'], $data['axes_y']);
+
+        return response()->json(['message' => 'Ejes guardados.', 'data' => $layout->only(['axes_x', 'axes_y'])]);
+    }
+
+    public function copyGeometry(Request $request, Tower $tower): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+        $data = $request->validate(['source_tower_id' => 'required|integer|exists:towers,id']);
+        $source = Tower::findOrFail($data['source_tower_id']);
+        $this->service->assertTowerAccess($request->user(), $source);
+
+        $count = $this->service->copyGeometry($tower, $source);
+
+        return response()->json(['message' => "Se copiaron {$count} pilas de {$source->name} a {$tower->name}."], 201);
+    }
+
+    public function clearGeometry(Request $request, Tower $tower): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+        $this->service->clearGeometry($tower);
+
+        return response()->json(['message' => "Se borró la geometría de {$tower->name}."]);
+    }
+
+    public function version(Request $request, Tower $tower): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+
+        return response()->json(['data' => ['version' => $this->service->towerVersion($tower)]]);
     }
 
     public function applyDepths(Request $request, Tower $tower): JsonResponse

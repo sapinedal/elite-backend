@@ -3,6 +3,7 @@
 use App\Http\Modules\Contratacion\Controller\ContractController;
 use App\Http\Modules\Contratacion\Controller\ContractDocumentController;
 use App\Http\Modules\Juridica\Controller\ContractTypeController;
+use App\Http\Modules\Auditoria\Controller\AuditController;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -25,6 +26,7 @@ Route::prefix('contratacion')->middleware(['auth:sanctum', 'project'])->group(fu
     Route::get('/contracts', [ContractController::class, 'index'])->middleware('permission:contratacion.ver');
     Route::post('/contracts', [ContractController::class, 'store'])->middleware('permission:contratacion.crear');
     Route::get('/contracts/{contract}', [ContractController::class, 'show'])->middleware('permission:contratacion.ver');
+    Route::get('/contracts/{contract}/historial', [AuditController::class, 'contract'])->whereNumber('contract')->middleware('permission:contratacion.ver');
     Route::put('/contracts/{contract}', [ContractController::class, 'update'])->middleware('permission:contratacion.editar');
     Route::delete('/contracts/{contract}', [ContractController::class, 'destroy'])->middleware('permission:contratacion.eliminar');
 

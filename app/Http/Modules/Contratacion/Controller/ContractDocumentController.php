@@ -4,6 +4,7 @@ namespace App\Http\Modules\Contratacion\Controller;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\ResolveActiveProject;
+use App\Http\Modules\Auditoria\Service\AuditService;
 use App\Http\Modules\Configuracion\Models\Project;
 use App\Http\Modules\Contratacion\Models\ContratacionContract;
 use App\Http\Modules\Contratacion\Models\ContratacionDocument;
@@ -22,6 +23,16 @@ class ContractDocumentController extends Controller
         protected ContractStorageService $storage,
         protected ContractService $contracts,
     ) {
+    }
+
+    /** Movimiento de documentos dentro del historial del contrato. */
+    protected function audit(ContratacionContract $contract, string $action, string $description): void
+    {
+        AuditService::record('contratacion', $action, $description, $contract, [
+            'project_id' => $contract->project_id,
+            'tower_id' => $contract->tower_id,
+            'subject_label' => $contract->auditLabel(),
+        ]);
     }
 
     protected function forbidden(): JsonResponse
@@ -43,6 +54,10 @@ class ContractDocumentController extends Controller
                 $request->file('files', []),
                 $request->user()
             );
+
+            $folder = ContractDocumentCatalog::FOLDERS[$request->validated('folder')] ?? $request->validated('folder');
+            $names = collect($documents)->map(fn ($d) => is_array($d) ? ($d['name'] ?? null) : ($d->name ?? null))->filter()->implode(', ');
+            $this->audit($contract, 'document_uploaded', 'Cargó ' . count($documents) . " archivo(s) en {$folder}" . ($names ? ": {$names}" : '.'));
 
             return response()->json([
                 'status' => 'success',
@@ -80,7 +95,10 @@ class ContractDocumentController extends Controller
         }
 
         try {
+            $contract = $document->contract;
+            $name = $document->name;
             $this->storage->deleteDocument($document);
+            $this->audit($contract, 'document_deleted', "Eliminó el archivo {$name}" . ($document->folder ? " de {$document->folder}." : '.'));
 
             return response()->json(['status' => 'success', 'message' => 'Archivo eliminado exitosamente.']);
         } catch (InvalidArgumentException $e) {
@@ -127,8 +145,12 @@ class ContractDocumentController extends Controller
         }
         $path = (string) $request->validate(['path' => 'required|string|max:1024'])['path'];
 
-        return $this->respondWithContract($contract, fn () => $this->storage->setContractFolder($contract, $path),
-            'La carpeta del contrato quedó asociada.');
+        return $this->respondWithContract($contract, function () use ($contract, $path) {
+            $files = $this->storage->setContractFolder($contract, $path);
+            $this->audit($contract, 'folder_linked', "Asoció la carpeta principal del contrato: {$path}");
+
+            return $files;
+        }, 'La carpeta del contrato quedó asociada.');
     }
 
     /**
@@ -144,7 +166,13 @@ class ContractDocumentController extends Controller
         }
         $path = $request->validate(['path' => 'nullable|string|max:1024'])['path'] ?? null;
 
-        return $this->respondWithContract($contract, fn () => $this->storage->setFolderLink($contract, $folder, $path, $request->user()),
+        return $this->respondWithContract($contract, function () use ($contract, $folder, $path, $request) {
+            $files = $this->storage->setFolderLink($contract, $folder, $path, $request->user());
+            $label = ContractDocumentCatalog::FOLDERS[$folder];
+            $this->audit($contract, 'folder_linked', $path ? "Vinculó {$label} a la carpeta {$path}" : "Quitó la carpeta vinculada de {$label}");
+
+            return $files;
+        },
             $path ? 'La carpeta quedó vinculada a ' . ContractDocumentCatalog::FOLDERS[$folder] . '.' : 'Se quitó la carpeta vinculada.');
     }
 

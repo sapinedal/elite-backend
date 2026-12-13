@@ -253,7 +253,8 @@ class ContractService
             $keepIds[] = $policy->id;
         }
 
-        $contract->policies()->whereNotIn('id', $keepIds)->delete();
+        // Una a una para que cada póliza retirada quede en el historial del contrato
+        $contract->policies()->whereNotIn('id', $keepIds)->get()->each->delete();
     }
 
     /**

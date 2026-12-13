@@ -117,6 +117,11 @@ class RoleController extends Controller
                 'description' => 'Módulo de supervisión de frentes, avances de obra e informes técnicos',
                 'permissions' => []
             ],
+            'pilas' => [
+                'title' => 'Seguimiento de Pilas',
+                'description' => 'Planta de cimentación por torre, avance diario de excavación, vaciados y parametrización',
+                'permissions' => []
+            ],
             'bitacora' => [
                 'title' => 'Bitácora & Tareas',
                 'description' => 'Compromisos de equipo, dailys standup y seguimiento operativo',

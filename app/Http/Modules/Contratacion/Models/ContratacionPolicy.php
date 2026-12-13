@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class ContratacionPolicy extends Model
 {
+    use \App\Http\Modules\Auditoria\Concerns\Auditable;
+
     protected $table = 'contratacion_policies';
 
     public const POLICY_TYPES = [
@@ -86,5 +88,25 @@ class ContratacionPolicy extends Model
     public function daysToExpire(): int
     {
         return (int) now()->startOfDay()->diffInDays($this->expires_at->copy()->startOfDay(), false);
+    }
+
+    // ---------------------------------------------------------------- Auditoría (dentro del historial del contrato)
+
+    public function auditModule(): string { return 'contratacion'; }
+
+    public function auditNoun(): string { return 'la póliza'; }
+
+    public function auditLabel(): string { return trim("{$this->policy_type} {$this->policy_number}"); }
+
+    public function auditFieldLabels(): array
+    {
+        return ['policy_type' => 'Tipo de póliza', 'policy_number' => 'Número', 'insurer' => 'Aseguradora', 'expires_at' => 'Vencimiento'];
+    }
+
+    public function auditContext(): array
+    {
+        $contract = $this->contract()->withTrashed()->first();
+
+        return ['project_id' => $contract?->project_id, 'tower_id' => $contract?->tower_id, 'parent' => $contract];
     }
 }

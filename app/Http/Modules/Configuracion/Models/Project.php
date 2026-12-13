@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class Project extends Model
 {
+    use \App\Http\Modules\Auditoria\Concerns\Auditable;
+
     protected $table = 'projects';
 
     protected $fillable = [
@@ -39,4 +41,22 @@ class Project extends Model
     {
         return $this->hasMany(Task::class, 'project_id');
     }
+
+    // ---------------------------------------------------------------- Auditoría
+
+    public function auditModule(): string { return 'configuracion'; }
+
+    public function auditNoun(): string { return 'el proyecto'; }
+
+    public function auditLabel(): string { return $this->name ?: (string) $this->code; }
+
+    public function auditFieldLabels(): array
+    {
+        return [
+            'code' => 'Código', 'name' => 'Nombre', 'subtitle' => 'Subtítulo', 'description' => 'Descripción',
+            'contracts_folder' => 'Carpeta de contratos', 'total_budget' => 'Presupuesto', 'is_active' => 'Activo',
+        ];
+    }
+
+    public function auditContext(): array { return ['project_id' => $this->id]; }
 }

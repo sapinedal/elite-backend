@@ -183,3 +183,87 @@ it('respeta permisos y el acceso al proyecto', function () {
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.piles_count', 74);
 });
+
+it('crea, edita y elimina pilas y no deja duplicar el código', function () {
+    loadTorre3();
+    $base = '/api/v1/pilas';
+
+    $id = $this->actingAs($this->admin)->postJson("{$base}/towers/{$this->tower->id}/pilas", [
+        'code' => 'z1', 'x' => 10, 'y' => 5, 'shaft_d' => 1, 'bell_d' => 1.4, 'type' => 'CT2',
+    ])->assertCreated()->assertJsonPath('data.code', 'Z1')->assertJsonPath('data.target_depth', 19.5)->json('data.id');
+
+    $this->actingAs($this->admin)->postJson("{$base}/towers/{$this->tower->id}/pilas", [
+        'code' => 'A2', 'x' => 1, 'y' => 1, 'shaft_d' => 1,
+    ])->assertUnprocessable()->assertJsonValidationErrors('code');
+
+    $this->actingAs($this->admin)->putJson("{$base}/piles/{$id}", ['code' => 'Z2', 'name' => 'Pila de prueba', 'x' => 12])
+        ->assertOk()->assertJsonPath('data.code', 'Z2')->assertJsonPath('data.name', 'Pila de prueba')->assertJsonPath('data.x', 12);
+
+    $this->actingAs($this->admin)->deleteJson("{$base}/piles/{$id}")->assertOk();
+
+    // Con avance registrado no se puede eliminar
+    $a5 = pileCode('A5');
+    $this->actingAs($this->admin)->postJson("{$base}/piles/{$a5->id}/avances", ['date' => now()->toDateString(), 'mode' => 'final', 'value' => 1])->assertCreated();
+    $this->actingAs($this->admin)->deleteJson("{$base}/piles/{$a5->id}")->assertUnprocessable();
+});
+
+it('copia la geometría a otra torre, edita ejes y limpia la geometría sin avance', function () {
+    loadTorre3();
+    $base = '/api/v1/pilas';
+    $torre4 = Tower::create(['project_id' => $this->project->id, 'name' => 'TORRE 4']);
+
+    $this->actingAs($this->admin)->postJson("{$base}/towers/{$torre4->id}/copiar", ['source_tower_id' => $this->tower->id])->assertCreated();
+    $this->actingAs($this->admin)->getJson("{$base}/towers/{$torre4->id}")
+        ->assertJsonPath('data.kpis.total', 74)->assertJsonCount(18, 'data.layout.axes_x')->assertJsonCount(4, 'data.strata');
+
+    // La copia no se puede repetir sobre una torre con pilas
+    $this->actingAs($this->admin)->postJson("{$base}/towers/{$torre4->id}/copiar", ['source_tower_id' => $this->tower->id])->assertUnprocessable();
+
+    $this->actingAs($this->admin)->putJson("{$base}/towers/{$torre4->id}/ejes", [
+        'axes_x' => [['name' => 'B', 'pos' => 5], ['name' => 'A', 'pos' => 0]],
+        'axes_y' => [['name' => '1', 'pos' => 0], ['name' => '2', 'pos' => 6.5]],
+    ])->assertOk()->assertJsonPath('data.axes_x.0.name', 'A')->assertJsonPath('data.axes_x.0.dim', '5.00');
+
+    $this->actingAs($this->admin)->deleteJson("{$base}/towers/{$torre4->id}/geometria")->assertOk();
+    expect(Pile::where('tower_id', $torre4->id)->count())->toBe(0);
+
+    // La versión cambia cuando se registra algo
+    $v1 = $this->actingAs($this->admin)->getJson("{$base}/towers/{$this->tower->id}/version")->json('data.version');
+    $a5 = pileCode('A5');
+    $this->actingAs($this->admin)->postJson("{$base}/piles/{$a5->id}/avances", ['date' => now()->toDateString(), 'mode' => 'final', 'value' => 1]);
+    $v2 = $this->actingAs($this->admin)->getJson("{$base}/towers/{$this->tower->id}/version")->json('data.version');
+    expect($v2)->not->toBe($v1);
+
+    // Con avance, la geometría de la Torre 3 no se puede borrar
+    $this->actingAs($this->admin)->deleteJson("{$base}/towers/{$this->tower->id}/geometria")->assertUnprocessable();
+});
+
+it('deja en el historial quién hizo qué en cada pila y en la torre', function () {
+    loadTorre3();
+    $base = '/api/v1/pilas';
+    $pile = pileCode('A5');
+
+    $this->actingAs($this->admin)->postJson("{$base}/piles/{$pile->id}/avances", ['date' => now()->toDateString(), 'mode' => 'final', 'value' => 2.5])->assertCreated();
+    $this->actingAs($this->admin)->putJson("{$base}/piles/{$pile->id}", ['type' => 'CT9', 'shaft_d' => 1.1])->assertOk();
+
+    $history = $this->actingAs($this->viewer)->getJson("{$base}/piles/{$pile->id}/historial")->assertOk();
+    $history->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('data.0.action', 'updated')
+        ->assertJsonPath('data.0.user', 'Director')
+        ->assertJsonPath('data.0.changes.0.label', 'Tipo')
+        ->assertJsonPath('data.0.changes.0.new', 'CT9')
+        ->assertJsonPath('data.1.action', 'progress_added');
+
+    // La torre reúne la carga de la plantilla y lo de todas sus pilas
+    $this->actingAs($this->admin)->getJson("{$base}/towers/{$this->tower->id}/historial")
+        ->assertOk()->assertJsonPath('meta.total', 3)->assertJsonPath('data.2.action', 'geometry_loaded');
+
+    // Filtro por texto
+    $this->actingAs($this->admin)->getJson("{$base}/towers/{$this->tower->id}/historial?search=plantilla")->assertJsonPath('meta.total', 1);
+
+    // Proyecto: incluye pilas y la creación de la torre
+    Permission::findOrCreate('proyectos.ver', 'web');
+    $this->admin->givePermissionTo('proyectos.ver');
+    $this->actingAs($this->admin)->getJson("/api/v1/configuracion/projects/{$this->project->id}/historial")
+        ->assertOk()->assertJsonPath('meta.total', 5);
+});

@@ -13,6 +13,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ContratacionContract extends Model
 {
+    use \App\Http\Modules\Auditoria\Concerns\Auditable;
+
     use SoftDeletes;
 
     protected $table = 'contratacion_contracts';
@@ -109,4 +111,36 @@ class ContratacionContract extends Model
 
         return $projectIds === null ? $query : $query->whereIn('project_id', $projectIds);
     }
+
+    // ---------------------------------------------------------------- Auditoría
+
+    public function auditModule(): string { return 'contratacion'; }
+
+    public function auditNoun(): string { return 'el contrato'; }
+
+    public function auditLabel(): string { return trim(($this->contract_code ?: "#{$this->id}") . ' · ' . $this->contractor_name, ' ·'); }
+
+    public function auditFieldLabels(): array
+    {
+        return [
+            'contract_code' => 'Código', 'consecutive' => 'Consecutivo', 'contractor_name' => 'Contratista', 'object' => 'Objeto',
+            'tower_id' => 'Frente / torre', 'contract_type_id' => 'Tipo de contrato', 'signed_at' => 'Fecha de firma',
+            'start_act_date' => 'Acta de inicio', 'estimated_end_date' => 'Fin estimado', 'status' => 'Estado',
+        ];
+    }
+
+    public function auditFormat(string $field, mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return match ($field) {
+            'tower_id' => Tower::whereKey($value)->value('name') ?? "#{$value}",
+            'contract_type_id' => ContractType::whereKey($value)->value('name') ?? "#{$value}",
+            default => null,
+        };
+    }
+
+    public function auditContext(): array { return ['project_id' => $this->project_id, 'tower_id' => $this->tower_id]; }
 }
