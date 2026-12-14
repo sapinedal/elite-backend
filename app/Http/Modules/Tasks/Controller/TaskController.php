@@ -5,6 +5,9 @@ namespace App\Http\Modules\Tasks\Controller;
 use App\Http\Controllers\Controller;
 use App\Http\Modules\Tasks\Models\Task;
 use App\Http\Modules\Tasks\Service\TaskService;
+use App\Http\Modules\Tasks\Service\TaskTimeReportService;
+use App\Http\Modules\Configuracion\Models\Area;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use App\Http\Modules\Tasks\Request\StoreTaskRequest;
 use App\Http\Modules\Tasks\Request\UpdateTaskRequest;
 use App\Http\Middleware\ResolveActiveProject;
@@ -51,6 +54,50 @@ class TaskController extends Controller
         return response()->json([
             'user_ids' => $memberIds->merge($globalIds)->unique()->values(),
         ]);
+    }
+
+    /**
+     * Áreas cuyo reporte de tiempos puede descargar el usuario:
+     * todas con bitacora.reporte_tiempos_todas, solo la suya con bitacora.reporte_tiempos.
+     */
+    public function timeReportOptions(Request $request, TaskTimeReportService $report)
+    {
+        return response()->json(['areas' => $report->allowedAreas($request->user())->values()]);
+    }
+
+    /**
+     * Excel con los tiempos de las tareas de un área: resumen por persona y detalle por tarea.
+     * Incluye las tareas creadas o completadas en el periodo. Por defecto usa el proyecto activo;
+     * con all_projects=1 toma todos los proyectos del usuario.
+     */
+    public function timeReport(Request $request, TaskTimeReportService $report)
+    {
+        $data = $request->validate([
+            'area_id' => ['required', 'integer', 'exists:areas,id'],
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'all_projects' => ['sometimes', 'boolean'],
+        ]);
+
+        $user = $request->user();
+        $areaId = (int) $data['area_id'];
+
+        if (!$report->canDownload($user, $areaId)) {
+            return response()->json(['message' => 'No tienes permiso para descargar el reporte de tiempos de esta área.'], 403);
+        }
+
+        $projectId = $request->boolean('all_projects') ? null : $request->attributes->get(ResolveActiveProject::ATTRIBUTE);
+        $rows = $report->rows($user, $areaId, $data['from'], $data['to'], $projectId);
+        $area = Area::findOrFail($areaId)->name;
+        $spreadsheet = $report->build($area, $data['from'], $data['to'], $rows);
+
+        $name = "Tiempos de tareas {$area} {$data['from']} a {$data['to']}.xlsx";
+
+        return response()->streamDownload(
+            fn () => (new Xlsx($spreadsheet))->save('php://output'),
+            $name,
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        );
     }
 
     /**

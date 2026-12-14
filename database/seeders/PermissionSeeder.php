@@ -39,6 +39,8 @@ class PermissionSeeder extends Seeder
             'bitacora.crear',
             'bitacora.editar',
             'bitacora.eliminar',
+            'bitacora.reporte_tiempos',
+            'bitacora.reporte_tiempos_todas',
 
             // FTRA (Fichas Técnicas y Calidad)
             'ftra.ver',
