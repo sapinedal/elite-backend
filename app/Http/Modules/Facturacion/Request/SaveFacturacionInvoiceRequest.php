@@ -8,7 +8,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * Cargue (POST, con archivo) o corrección (PUT, sin archivo) de una factura del mes por Contabilidad.
- * Nota crédito y factura de reemplazo exigen el documento que afectan. El indirecto se carga sin valor: lo registra
+ * Nota crédito y factura de reemplazo exigen el documento que afectan. Al corregirla se puede pasar a indirecto (o
+ * devolver un indirecto sin aprobar a obra). El indirecto se carga sin valor: lo registra
  * el analista contable al aprobarlo (FacturacionService ignora el valor que llegue).
  */
 class SaveFacturacionInvoiceRequest extends FormRequest

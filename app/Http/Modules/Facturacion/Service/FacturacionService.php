@@ -273,31 +273,53 @@ class FacturacionService
     /**
      * Contabilidad corrige los datos de una factura mientras está pendiente. El archivo y el mes no cambian
      * (el archivo ya está en la carpeta del mes); si el mes está mal, se elimina y se vuelve a cargar.
+     *
+     * También puede pasarla a indirecto (o devolver un indirecto aún sin aprobar a un tipo de obra): como solo se
+     * edita mientras está pendiente, no tiene corte, orden, anticipo, cuenta de cobro ni cuenta por pagar; cambia de
+     * flujo: el indirecto queda Pendiente aprobación contable y sin valor (lo registra el analista al aprobarlo) y el
+     * de obra vuelve a Pendiente de obra.
      */
     public function update(FacturacionInvoice $invoice, array $data, User $user): FacturacionInvoice
     {
         $this->assertPendingForManager($invoice, $user);
-        // El indirecto sigue otro flujo (aprobación contable, no obra): cambiar a o desde indirecto exige volver a cargarla
-        $isIndirecto = FacturacionInvoice::isIndirecto($data['document_type']);
-        if ($isIndirecto !== FacturacionInvoice::isIndirecto($invoice->document_type)) {
-            throw new InvalidArgumentException($isIndirecto
-                ? 'Para registrar un indirecto, elimina esta factura y cárgala de nuevo como Indirecto.'
-                : 'Para cambiar el tipo de un indirecto, elimínalo y carga de nuevo la factura.');
-        }
         $contractor = !empty($data['contractor_id']) ? FtraContractor::find($data['contractor_id']) : null;
         $affectsAnother = FacturacionInvoice::requiresRelatedDocument($data['document_type']);
+        $isIndirecto = FacturacionInvoice::isIndirecto($data['document_type']);
 
-        $invoice->update([
-            'contractor_id' => $contractor?->id,
-            'supplier_name' => trim($data['supplier_name'] ?? '') ?: ($contractor?->name ?? $invoice->supplier_name),
-            'document_type' => $data['document_type'],
-            'invoice_number' => trim($data['invoice_number']),
-            'related_document' => $affectsAnother ? trim($data['related_document']) : null,
-            'amount' => $isIndirecto ? null : ($data['amount'] ?? null),
-            'observation' => isset($data['observation']) ? (trim($data['observation']) ?: null) : null,
-        ]);
+        return DB::transaction(function () use ($invoice, $data, $user, $contractor, $affectsAnother, $isIndirecto) {
+            // Obra pudo asociarla mientras Contabilidad la corregía
+            $invoice = FacturacionInvoice::whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            $this->assertPendingForManager($invoice, $user);
 
-        return $invoice;
+            $fields = [
+                'contractor_id' => $contractor?->id,
+                'supplier_name' => trim($data['supplier_name'] ?? '') ?: ($contractor?->name ?? $invoice->supplier_name),
+                'document_type' => $data['document_type'],
+                'invoice_number' => trim($data['invoice_number']),
+                'related_document' => $affectsAnother ? trim($data['related_document']) : null,
+                'amount' => $isIndirecto ? null : ($data['amount'] ?? null),
+                'observation' => isset($data['observation']) ? (trim($data['observation']) ?: null) : null,
+            ];
+
+            if ($isIndirecto !== FacturacionInvoice::isIndirecto($invoice->document_type)) {
+                $fields += [
+                    'status' => $isIndirecto ? FacturacionInvoice::STATUS_PENDIENTE_CONTABLE : FacturacionInvoice::STATUS_PENDIENTE,
+                    // Pendiente no tiene asociaciones; se limpian por si quedó algún rastro de una liberación
+                    'target_type' => null,
+                    'corte_id' => null,
+                    'orden_id' => null,
+                    'corte_invoice_id' => null,
+                    'orden_document_id' => null,
+                    'anticipo_id' => null,
+                    'cuenta_cobro_id' => null,
+                    'pago_cuenta_id' => null,
+                ];
+            }
+
+            $invoice->update($fields);
+
+            return $invoice;
+        });
     }
 
     /**
@@ -869,7 +891,8 @@ class FacturacionService
                 'file_size' => $s->file_size,
             ])->values(),
             'suggested' => $isPending && $invoice->contractor_id && $suggested->contains($invoice->contractor_id),
-            'can_edit' => $isPending && $this->canManage($user),
+            // El indirecto se corrige (o se devuelve a obra) mientras espera la aprobación contable
+            'can_edit' => ($isPending || $invoice->status === FacturacionInvoice::STATUS_PENDIENTE_CONTABLE) && $this->canManage($user),
             // Pendiente: Contabilidad; procesada (o indirecto en cuentas por pagar): facturacion.eliminar, con motivo
             'can_delete' => $isPending && $invoice->target_type !== FacturacionInvoice::TARGET_PAGOS
                 ? $this->canManage($user)

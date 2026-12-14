@@ -239,3 +239,24 @@ test('la migración deja en Pendiente soporte los anticipos que esperaban Multif
 
     expect($anticipo->fresh()->status)->toBe(AnticipoWorkflow::STATUS_PENDIENTE_SOPORTE);
 });
+
+test('Contratación no deja eliminar la cuenta de cobro de un anticipo desde los documentos del contrato', function () {
+    \Illuminate\Support\Facades\Storage::fake('s3');
+    radicarAnticipo()->assertCreated();
+    $anticipo = Anticipo::first();
+    \Illuminate\Support\Facades\Storage::disk('s3')->put($anticipo->file_path, 'pdf');
+    \Illuminate\Support\Facades\Storage::disk('s3')->put(CONTRATO_FOLDER . '/07 OTROS/suelto.pdf', 'pdf');
+
+    $storage = app(\App\Http\Modules\Contratacion\Service\ContractStorageService::class);
+    $document = fn (string $path) => \App\Http\Modules\Contratacion\Models\ContratacionDocument::create([
+        'contract_id' => $this->contract->id, 'folder' => 'otros', 'name' => basename($path), 'path' => $path, 'size' => 3,
+    ]);
+
+    expect(fn () => $storage->deleteDocument($document($anticipo->file_path)))
+        ->toThrow(InvalidArgumentException::class, 'el anticipo ANT-0001');
+    expect(\Illuminate\Support\Facades\Storage::disk('s3')->exists($anticipo->file_path))->toBeTrue();
+
+    // Un archivo que no es de ningún módulo sí se elimina
+    $storage->deleteDocument($document(CONTRATO_FOLDER . '/07 OTROS/suelto.pdf'));
+    expect(\Illuminate\Support\Facades\Storage::disk('s3')->exists(CONTRATO_FOLDER . '/07 OTROS/suelto.pdf'))->toBeFalse();
+});

@@ -332,6 +332,64 @@ test('contabilidad corrige o elimina una factura pendiente', function () {
     expect(FacturacionInvoice::count())->toBe(0);
 });
 
+test('contabilidad pasa a indirecto una factura pendiente al editarla (y la puede devolver a obra)', function () {
+    $invoice = uploadInvoice(['invoice_number' => '777', 'amount' => 500000]);
+
+    // Solo Contabilidad edita
+    $this->actingAs($this->residente)->putJson("/api/v1/facturacion/{$invoice->id}", [
+        'document_type' => 'indirecto', 'invoice_number' => '777', 'contractor_id' => $this->contractor->id,
+    ])->assertForbidden();
+
+    $this->actingAs($this->contabilidad)->putJson("/api/v1/facturacion/{$invoice->id}", [
+        'document_type' => 'indirecto', 'invoice_number' => '777', 'contractor_id' => $this->contractor->id, 'amount' => 500000,
+    ])->assertOk()
+        ->assertJsonPath('data.document_type', 'indirecto')
+        ->assertJsonPath('data.document_number', 'IND 777')
+        ->assertJsonPath('data.status', FacturacionInvoice::STATUS_PENDIENTE_CONTABLE)
+        ->assertJsonPath('data.amount', null)
+        ->assertJsonPath('data.target', null)
+        ->assertJsonPath('data.can_edit', true)
+        ->assertJsonPath('data.can_associate', false);
+
+    $invoice->refresh();
+    expect($invoice->status)->toBe(FacturacionInvoice::STATUS_PENDIENTE_CONTABLE)
+        ->and($invoice->amount)->toBeNull()
+        ->and($invoice->target_type)->toBeNull()
+        ->and($invoice->corte_id)->toBeNull()
+        ->and($invoice->orden_id)->toBeNull()
+        ->and($invoice->anticipo_id)->toBeNull()
+        ->and($invoice->pago_cuenta_id)->toBeNull();
+
+    // Sale de las pendientes de obra y aparece en la pestaña de indirectos
+    $this->actingAs($this->contabilidad)->getJson('/api/v1/facturacion?scope=pending')->assertOk()->assertJsonPath('counts.pending', 0);
+    $this->actingAs($this->contabilidad)->getJson('/api/v1/facturacion?scope=indirectos')->assertOk()
+        ->assertJsonPath('counts.indirectos', 1)
+        ->assertJsonPath('data.data.0.id', $invoice->id)
+        ->assertJsonPath('data.data.0.document_type_label', 'Indirecto');
+
+    // Mientras no lo aprueben, se puede devolver a obra
+    $this->actingAs($this->contabilidad)->putJson("/api/v1/facturacion/{$invoice->id}", [
+        'document_type' => 'factura', 'invoice_number' => '777', 'contractor_id' => $this->contractor->id, 'amount' => 500000,
+    ])->assertOk()->assertJsonPath('data.status', FacturacionInvoice::STATUS_PENDIENTE);
+    expect((float) $invoice->fresh()->amount)->toBe(500000.0);
+});
+
+test('una factura ya asociada por obra no se puede pasar a indirecto', function () {
+    $corte = makeCorte($this->residente);
+    $invoice = uploadInvoice();
+    $this->actingAs($this->residente)
+        ->postJson("/api/v1/facturacion/{$invoice->id}/associate", ['target_type' => 'corte', 'target_id' => $corte->id, ...supports()])
+        ->assertOk();
+
+    $this->actingAs($this->contabilidad)->putJson("/api/v1/facturacion/{$invoice->id}", [
+        'document_type' => 'indirecto', 'invoice_number' => '335', 'contractor_id' => $this->contractor->id,
+    ])->assertStatus(422);
+
+    expect($invoice->fresh())->status->toBe(FacturacionInvoice::STATUS_PROCESADA)
+        ->document_type->toBe('factura')
+        ->corte_id->toBe($corte->id);
+});
+
 test('si la asociación falla, la copia en la carpeta del corte se elimina', function () {
     $first = makeCorte($this->residente);
     $second = makeCorte($this->residente);

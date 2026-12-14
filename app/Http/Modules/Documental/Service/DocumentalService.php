@@ -831,6 +831,8 @@ class DocumentalService
             if (!$disk->exists($path)) {
                 throw new InvalidArgumentException('El archivo especificado no existe.');
             }
+            // Un adjunto de un anticipo, corte, factura... se elimina desde su módulo, no desde el gestor
+            app(\App\Services\ModuleFileReferences::class)->assertNotInUse($path);
             $disk->delete($path);
         }
         // Los enlaces públicos del archivo (o de lo que contenía la carpeta) dejan de funcionar

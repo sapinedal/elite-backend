@@ -169,6 +169,9 @@ class ContractStorageService
             throw new InvalidArgumentException('El archivo también está asociado a otro contrato (carpeta compartida); elimínalo desde el gestor documental si ya no se usa.');
         }
 
+        // Los anticipos, cortes, facturas... guardan sus adjuntos en la carpeta del contrato: borrarlos aquí los deja sin archivo
+        app(\App\Services\ModuleFileReferences::class)->assertNotInUse($document->path);
+
         $disk = $this->disk();
         if ($disk->exists($document->path)) {
             $disk->delete($document->path);
