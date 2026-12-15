@@ -58,13 +58,28 @@ def squash(text: str | None) -> str:
 
 
 def to_number(text: str | None) -> float | None:
-    """'$ 2 2.454.184.688,00' -> 22454184688.0 ; '65,82%' -> 65.82"""
+    """'$ 2 2.454.184.688,00' -> 22454184688.0 ; '65,82%' -> 65.82 ; '68.77%' -> 68.77"""
     if not text:
         return None
     digits = re.sub(r"[^\d,\.]", "", text.replace(" ", ""))
     if not digits:
         return None
-    digits = digits.replace(".", "").replace(",", ".")
+    if "," in digits and "." in digits:
+        # Ambos separadores: el último que aparece es el decimal.
+        dec = "," if digits.rfind(",") > digits.rfind(".") else "."
+    else:
+        sep = "," if "," in digits else "." if "." in digits else None
+        # Un solo tipo de separador: es decimal si aparece una vez y no va seguido de
+        # exactamente 3 dígitos ('68.77', '65,82'); si no, es de miles ('1.234.567').
+        dec = sep if sep and digits.count(sep) == 1 and len(digits.split(sep)[1]) != 3 else None
+        # Un porcentaje nunca pasa de 100: '68.770%' también es decimal.
+        if sep and dec is None and "%" in text and digits.count(sep) == 1:
+            dec = sep
+    thousands = {",", "."} - {dec}
+    for t in thousands:
+        digits = digits.replace(t, "")
+    if dec:
+        digits = digits.replace(dec, ".")
     try:
         return float(digits)
     except ValueError:
