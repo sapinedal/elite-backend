@@ -25,7 +25,7 @@ return [
     'timeout' => (int) env('INTERVENTORIA_TIMEOUT', 120),
 
     // Versión del lector: los informes leídos con una versión anterior se vuelven a leer en la siguiente importación
-    'parser_version' => 2,
+    'parser_version' => 3,
 
     // Registro fotográfico extraído del PDF (disco privado; se sirve con enlaces firmados temporales)
     'photos_disk' => env('INTERVENTORIA_PHOTOS_DISK', 'local'),

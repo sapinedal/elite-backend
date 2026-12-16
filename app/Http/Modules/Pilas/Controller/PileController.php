@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Middleware\ResolveActiveProject;
 use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Pilas\Models\Pile;
+use App\Http\Modules\Pilas\Models\PileMaterial;
 use App\Http\Modules\Pilas\Models\PileProgressLog;
 use App\Http\Modules\Pilas\Service\PileService;
 use Illuminate\Http\JsonResponse;
@@ -54,6 +55,7 @@ class PileController extends Controller
             'mode' => ['required', Rule::in(['final', 'delta'])],
             'value' => 'required|numeric|min:0.01|max:100',
             'notes' => 'nullable|string|max:2000',
+            ...$this->logFieldRules(),
         ]);
 
         $this->service->addProgress($pile, $data, $request->user());
@@ -85,11 +87,24 @@ class PileController extends Controller
             'date' => 'sometimes|date_format:Y-m-d|before_or_equal:today',
             'depth_end' => 'sometimes|numeric|min:0.01|max:100',
             'notes' => 'nullable|string|max:2000',
+            ...$this->logFieldRules(),
         ]);
 
         $this->service->updateProgress($log, $data);
 
         return response()->json(['message' => 'Registro corregido.', 'data' => $this->service->pileDetail($log->pile->fresh())]);
+    }
+
+    /** Material encontrado, desembombe de piedra, pulgadas de minería y mochos (con soporte si los hubo). */
+    private function logFieldRules(): array
+    {
+        return [
+            'material_id' => 'sometimes|nullable|integer|exists:pile_materials,id',
+            'stone_removal' => 'sometimes|nullable|numeric|min:0|max:100000',
+            'mining_inches' => 'sometimes|nullable|numeric|min:0|max:100000',
+            'mochos' => 'sometimes|boolean',
+            'support' => 'nullable|file|max:20480|mimes:pdf,jpg,jpeg,png,webp,heic,heif,doc,docx,xls,xlsx',
+        ];
     }
 
     public function destroyProgress(Request $request, PileProgressLog $log): JsonResponse
@@ -99,6 +114,43 @@ class PileController extends Controller
         $this->service->deleteProgress($log);
 
         return response()->json(['message' => 'Registro eliminado.', 'data' => $this->service->pileDetail($pile->fresh())]);
+    }
+
+    // ---------------------------------------------------------------- Catálogo de materiales
+
+    public function materials(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $this->service->materials($request->boolean('active'))]);
+    }
+
+    public function storeMaterial(Request $request): JsonResponse
+    {
+        $material = $this->service->saveMaterial($request->validate($this->materialRules(true)));
+
+        return response()->json(['message' => "Material «{$material->name}» creado.", 'data' => $material], 201);
+    }
+
+    public function updateMaterial(Request $request, PileMaterial $material): JsonResponse
+    {
+        $material = $this->service->saveMaterial($request->validate($this->materialRules(false)), $material);
+
+        return response()->json(['message' => 'Material actualizado.', 'data' => $material]);
+    }
+
+    public function destroyMaterial(PileMaterial $material): JsonResponse
+    {
+        return response()->json(['message' => $this->service->deleteMaterial($material)]);
+    }
+
+    private function materialRules(bool $creating): array
+    {
+        return [
+            'name' => ($creating ? 'required' : 'sometimes') . '|string|max:100',
+            'color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'description' => 'sometimes|nullable|string|max:255',
+            'is_active' => 'sometimes|boolean',
+            'sort' => 'sometimes|integer|min:0|max:10000',
+        ];
     }
 
     // ---------------------------------------------------------------- Vaciado

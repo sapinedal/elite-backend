@@ -14,12 +14,15 @@ Route::prefix('pilas')->middleware(['auth:sanctum', 'project', 'permission:pilas
     Route::get('/piles/{pile}', [PileController::class, 'pile'])->whereNumber('pile');
     Route::get('/towers/{tower}/historial', [AuditController::class, 'pilesOfTower'])->whereNumber('tower');
     Route::get('/piles/{pile}/historial', [AuditController::class, 'pile'])->whereNumber('pile');
+    Route::get('/materiales', [PileController::class, 'materials']);
 
     // Avance de excavación
     Route::middleware('permission:pilas.registrar')->group(function () {
         Route::post('/piles/{pile}/avances', [PileController::class, 'storeProgress'])->whereNumber('pile');
         Route::post('/towers/{tower}/avances', [PileController::class, 'storeBatch'])->whereNumber('tower');
         Route::put('/avances/{log}', [PileController::class, 'updateProgress'])->whereNumber('log');
+        // Con soporte adjunto (multipart): PHP no lee archivos en PUT
+        Route::post('/avances/{log}', [PileController::class, 'updateProgress'])->whereNumber('log');
         Route::delete('/avances/{log}', [PileController::class, 'destroyProgress'])->whereNumber('log');
     });
 
@@ -39,6 +42,9 @@ Route::prefix('pilas')->middleware(['auth:sanctum', 'project', 'permission:pilas
         Route::delete('/towers/{tower}/geometria', [PileController::class, 'clearGeometry'])->whereNumber('tower');
         Route::put('/towers/{tower}/profundidades', [PileController::class, 'applyDepths'])->whereNumber('tower');
         Route::put('/towers/{tower}/estratos', [PileController::class, 'updateStrata'])->whereNumber('tower');
+        Route::post('/materiales', [PileController::class, 'storeMaterial']);
+        Route::put('/materiales/{material}', [PileController::class, 'updateMaterial'])->whereNumber('material');
+        Route::delete('/materiales/{material}', [PileController::class, 'destroyMaterial'])->whereNumber('material');
         Route::post('/towers/{tower}/plantilla', [PileController::class, 'loadTemplate'])->whereNumber('tower');
     });
 });

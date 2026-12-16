@@ -6,6 +6,7 @@ use App\Http\Modules\Auditoria\Service\AuditService;
 use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Pilas\Models\Pile;
 use App\Http\Modules\Pilas\Models\PileLayout;
+use App\Http\Modules\Pilas\Models\PileMaterial;
 use App\Http\Modules\Pilas\Models\PileProgressLog;
 use App\Http\Modules\Pilas\Models\PilePour;
 use App\Http\Modules\Pilas\Models\PileStratum;
@@ -13,7 +14,9 @@ use App\Http\Modules\Pilas\Templates\SanMiguelTorre3;
 use App\Http\Modules\Users\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -135,7 +138,7 @@ class PileService
 
     public function pileDetail(Pile $pile): array
     {
-        $pile->load(['logs.user:id,name', 'pour.user:id,name']);
+        $pile->load(['logs.user:id,name', 'logs.material:id,name,color', 'pour.user:id,name']);
 
         return [
             ...$this->pileSummary($pile),
@@ -146,6 +149,12 @@ class PileService
                 'depth_end' => $l->depth_end,
                 'advance' => $l->advance,
                 'notes' => $l->notes,
+                'material' => $l->material?->only(['id', 'name', 'color']),
+                'stone_removal' => $l->stone_removal,
+                'mining_inches' => $l->mining_inches,
+                'mochos' => (bool) $l->mochos,
+                'support_url' => $l->supportUrl(),
+                'support_name' => $l->support_name,
                 'user' => $l->user?->name,
                 'created_at' => $l->created_at,
             ])->values(),
@@ -247,10 +256,13 @@ class PileService
                 'advance' => round($depthEnd - $current, 2),
                 'notes' => $data['notes'] ?? null,
                 'user_id' => $user->id,
+                ...$this->fieldValues($data),
             ]);
+            $this->syncSupport($log, $data);
+            $log->save();
 
             $this->recompute($pile);
-            $this->audit('progress_added', "Registró el avance del {$data['date']}: " . self::m($current) . ' → ' . self::m($depthEnd) . ' (+' . self::m($depthEnd - $current) . ')' . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
+            $this->audit('progress_added', "Registró el avance del {$data['date']}: " . self::m($current) . ' → ' . self::m($depthEnd) . ' (+' . self::m($depthEnd - $current) . ')' . $this->fieldsSummary($log) . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
 
             return $log;
         });
@@ -284,8 +296,21 @@ class PileService
                 $this->assertDepth($pile, (float) $data['depth_end'], 0);
             }
             $date = $log->date->toDateString();
-            $log->fill(array_intersect_key($data, array_flip(['date', 'depth_end', 'notes'])))->save();
-            $changes = AuditService::diff($log, ['date' => 'Fecha', 'depth_end' => 'Cota alcanzada', 'notes' => 'Observaciones']);
+            $log->fill([
+                ...array_intersect_key($data, array_flip(['date', 'depth_end', 'notes'])),
+                ...$this->fieldValues($data, $log),
+            ]);
+            $this->syncSupport($log, $data);
+            $log->save();
+            $changes = AuditService::diff($log, [
+                'date' => 'Fecha', 'depth_end' => 'Cota alcanzada', 'notes' => 'Observaciones', 'material_id' => 'Material',
+                'stone_removal' => 'Desembombe de piedra', 'mining_inches' => 'Pulgadas de minería', 'mochos' => 'Excavación de mochos',
+                'support_name' => 'Soporte de mochos',
+            ], fn ($field, $value) => match (true) {
+                $field === 'material_id' && $value => PileMaterial::find($value)?->name,
+                $field === 'mochos' && $value !== null => $value ? 'Sí' : 'No',
+                default => null,
+            });
             $this->recompute($pile, true);
             if ($changes) {
                 $this->audit('progress_updated', "Corrigió el avance del {$date}", $pile, $changes);
@@ -300,6 +325,9 @@ class PileService
 
         DB::transaction(function () use ($log, $pile) {
             $log->delete();
+            if ($log->support_path) {
+                Storage::disk('public')->delete($log->support_path);
+            }
             $this->recompute($pile);
             $this->audit('progress_deleted', "Eliminó el avance del {$log->date->toDateString()}: " . self::m($log->depth_start) . ' → ' . self::m($log->depth_end) . ' (+' . self::m($log->advance) . ')', $pile);
         });
@@ -333,6 +361,102 @@ class PileService
             'started_at' => $logs->first()?->date,
             'status' => $pile->statusFor($depth, $poured),
         ])->save();
+    }
+
+    /**
+     * Datos de la jornada además de la cota: material encontrado, desembombe de piedra, pulgadas de minería
+     * y si hubo excavación de mochos. En una corrección solo cambia lo que llega.
+     */
+    private function fieldValues(array $data, ?PileProgressLog $log = null): array
+    {
+        $values = array_intersect_key($data, array_flip(['material_id', 'stone_removal', 'mining_inches', 'mochos']));
+        if (array_key_exists('mochos', $values)) {
+            $values['mochos'] = filter_var($values['mochos'], FILTER_VALIDATE_BOOLEAN);
+        }
+        if (!empty($values['material_id']) && ($log?->material_id !== (int) $values['material_id'])
+            && !PileMaterial::whereKey($values['material_id'])->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['material_id' => 'El material no existe o está inactivo.']);
+        }
+
+        return $values;
+    }
+
+    /**
+     * Soporte de la excavación de mochos: es obligatorio cuando hubo mochos y se borra cuando no.
+     */
+    private function syncSupport(PileProgressLog $log, array $data): void
+    {
+        $file = $data['support'] ?? null;
+
+        if (!$log->mochos) {
+            if ($log->support_path) {
+                Storage::disk('public')->delete($log->support_path);
+            }
+            $log->forceFill(['support_path' => null, 'support_name' => null]);
+        } elseif ($file instanceof UploadedFile) {
+            $old = $log->support_path;
+            $log->forceFill([
+                'support_path' => $file->store("pilas/soportes/{$log->pile_id}", 'public'),
+                'support_name' => mb_substr($file->getClientOriginalName(), 0, 255),
+            ]);
+            if ($old) {
+                Storage::disk('public')->delete($old);
+            }
+        } elseif (!$log->support_path) {
+            throw ValidationException::withMessages(['support' => 'Hubo excavación de mochos: adjunta el soporte.']);
+        }
+
+    }
+
+    private function fieldsSummary(PileProgressLog $log): string
+    {
+        $parts = array_filter([
+            $log->material_id ? 'Material: ' . PileMaterial::find($log->material_id)?->name : null,
+            $log->stone_removal !== null ? "Desembombe de piedra: {$log->stone_removal}" : null,
+            $log->mining_inches !== null ? "Minería: {$log->mining_inches}\"" : null,
+            $log->mochos ? 'Con excavación de mochos' : null,
+        ]);
+
+        return $parts ? '. ' . implode(' · ', $parts) : '';
+    }
+
+    // ---------------------------------------------------------------- Catálogo de materiales
+
+    public function materials(bool $onlyActive = false): Collection
+    {
+        return PileMaterial::query()
+            ->when($onlyActive, fn ($q) => $q->where('is_active', true))
+            ->withCount('logs as uses')
+            ->orderBy('sort')->orderBy('name')
+            ->get(['id', 'name', 'color', 'description', 'is_active', 'sort']);
+    }
+
+    public function saveMaterial(array $data, ?PileMaterial $material = null): PileMaterial
+    {
+        $name = trim($data['name'] ?? $material?->name ?? '');
+        $exists = PileMaterial::whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+            ->when($material, fn ($q) => $q->whereKeyNot($material->id))->exists();
+        if ($exists) {
+            throw ValidationException::withMessages(['name' => "Ya existe el material «{$name}»."]);
+        }
+
+        $material ??= new PileMaterial(['sort' => (int) PileMaterial::max('sort') + 1]);
+        $material->fill([...$data, 'name' => $name])->save();
+
+        return $material->loadCount('logs as uses');
+    }
+
+    /** Un material ya usado en jornadas no se borra: se desactiva para que no salga en la lista. */
+    public function deleteMaterial(PileMaterial $material): string
+    {
+        if ($material->logs()->exists()) {
+            $material->update(['is_active' => false]);
+
+            return "«{$material->name}» ya se usó en registros de excavación; se desactivó en lugar de eliminarse.";
+        }
+        $material->delete();
+
+        return "Material «{$material->name}» eliminado.";
     }
 
     // ---------------------------------------------------------------- Vaciado

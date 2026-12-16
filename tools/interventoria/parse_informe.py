@@ -22,7 +22,7 @@ from datetime import date
 
 import pdfplumber
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 
 # Fotos: se recortan tal como se ven en la página (orientación y encuadre correctos) a esta resolución
 PHOTO_DPI = 220

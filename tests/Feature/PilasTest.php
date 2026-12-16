@@ -267,3 +267,59 @@ it('deja en el historial quién hizo qué en cada pila y en la torre', function 
     $this->actingAs($this->admin)->getJson("/api/v1/configuracion/projects/{$this->project->id}/historial")
         ->assertOk()->assertJsonPath('meta.total', 5);
 });
+
+it('administra el catálogo de materiales y desactiva en lugar de borrar los ya usados', function () {
+    $created = $this->actingAs($this->admin)->postJson('/api/v1/pilas/materiales', ['name' => 'Conglomerado', 'color' => '#334455'])
+        ->assertCreated()->json('data');
+
+    $this->actingAs($this->admin)->postJson('/api/v1/pilas/materiales', ['name' => 'conglomerado'])->assertUnprocessable();
+    $this->actingAs($this->viewer)->postJson('/api/v1/pilas/materiales', ['name' => 'Otro'])->assertForbidden();
+
+    $this->actingAs($this->admin)->putJson("/api/v1/pilas/materiales/{$created['id']}", ['name' => 'Conglomerado duro'])
+        ->assertOk()->assertJsonPath('data.name', 'Conglomerado duro');
+
+    loadTorre3();
+    $pile = pileCode('A5');
+    $this->actingAs($this->admin)->postJson("/api/v1/pilas/piles/{$pile->id}/avances", [
+        'date' => now()->toDateString(), 'mode' => 'final', 'value' => 1.5, 'material_id' => $created['id'],
+    ])->assertCreated();
+
+    $this->actingAs($this->admin)->deleteJson("/api/v1/pilas/materiales/{$created['id']}")->assertOk();
+    $this->assertDatabaseHas('pile_materials', ['id' => $created['id'], 'is_active' => false]);
+
+    $active = $this->actingAs($this->viewer)->getJson('/api/v1/pilas/materiales?active=1')->assertOk()->json('data');
+    expect(collect($active)->pluck('id'))->not->toContain($created['id']);
+});
+
+it('registra material, desembombe, minería y exige soporte cuando hubo mochos', function () {
+    \Illuminate\Support\Facades\Storage::fake('public');
+    loadTorre3();
+    $pile = pileCode('A5');
+    $roca = \App\Http\Modules\Pilas\Models\PileMaterial::where('name', 'Roca')->firstOrFail();
+    $url = "/api/v1/pilas/piles/{$pile->id}/avances";
+
+    // Con mochos y sin soporte no se acepta
+    $this->actingAs($this->admin)->post($url, [
+        'date' => now()->toDateString(), 'mode' => 'final', 'value' => 2, 'material_id' => $roca->id, 'mochos' => '1',
+    ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('support');
+
+    $response = $this->actingAs($this->admin)->post($url, [
+        'date' => now()->toDateString(), 'mode' => 'final', 'value' => 2, 'material_id' => $roca->id,
+        'stone_removal' => '3.5', 'mining_inches' => '12', 'mochos' => '1',
+        'support' => \Illuminate\Http\UploadedFile::fake()->create('acta-mochos.pdf', 50, 'application/pdf'),
+    ], ['Accept' => 'application/json'])->assertCreated()
+        ->assertJsonPath('data.logs.0.material.name', 'Roca')
+        ->assertJsonPath('data.logs.0.stone_removal', 3.5)
+        ->assertJsonPath('data.logs.0.mining_inches', 12)
+        ->assertJsonPath('data.logs.0.mochos', true)
+        ->assertJsonPath('data.logs.0.support_name', 'acta-mochos.pdf')
+        ->assertJsonPath('data.logs.0.advance', 2);
+
+    $log = \App\Http\Modules\Pilas\Models\PileProgressLog::firstOrFail();
+    \Illuminate\Support\Facades\Storage::disk('public')->assertExists($log->support_path);
+
+    // Al corregir a "sin mochos" se quita el soporte
+    $this->actingAs($this->admin)->post("/api/v1/pilas/avances/{$log->id}", ['mochos' => '0'], ['Accept' => 'application/json'])
+        ->assertOk()->assertJsonPath('data.logs.0.mochos', false)->assertJsonPath('data.logs.0.support_url', null);
+    \Illuminate\Support\Facades\Storage::disk('public')->assertMissing($log->support_path);
+});
