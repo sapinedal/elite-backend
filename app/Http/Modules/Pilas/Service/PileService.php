@@ -155,6 +155,8 @@ class PileService
                 'mochos' => (bool) $l->mochos,
                 'support_url' => $l->supportUrl(),
                 'support_name' => $l->support_name,
+                'photo_url' => $l->photoUrl(),
+                'photo_name' => $l->photo_name,
                 'user' => $l->user?->name,
                 'created_at' => $l->created_at,
             ])->values(),
@@ -259,6 +261,7 @@ class PileService
                 ...$this->fieldValues($data),
             ]);
             $this->syncSupport($log, $data);
+            $this->syncPhoto($log, $data);
             $log->save();
 
             $this->recompute($pile);
@@ -301,11 +304,12 @@ class PileService
                 ...$this->fieldValues($data, $log),
             ]);
             $this->syncSupport($log, $data);
+            $this->syncPhoto($log, $data);
             $log->save();
             $changes = AuditService::diff($log, [
                 'date' => 'Fecha', 'depth_end' => 'Cota alcanzada', 'notes' => 'Observaciones', 'material_id' => 'Material',
                 'stone_removal' => 'Desembombe de piedra', 'mining_inches' => 'Pulgadas de minería', 'mochos' => 'Excavación de mochos',
-                'support_name' => 'Soporte de mochos',
+                'support_name' => 'Soporte de mochos', 'photo_name' => 'Foto',
             ], fn ($field, $value) => match (true) {
                 $field === 'material_id' && $value => PileMaterial::find($value)?->name,
                 $field === 'mochos' && $value !== null => $value ? 'Sí' : 'No',
@@ -325,8 +329,10 @@ class PileService
 
         DB::transaction(function () use ($log, $pile) {
             $log->delete();
-            if ($log->support_path) {
-                Storage::disk('public')->delete($log->support_path);
+            foreach ([$log->support_path, $log->photo_path] as $path) {
+                if ($path) {
+                    Storage::disk('public')->delete($path);
+                }
             }
             $this->recompute($pile);
             $this->audit('progress_deleted', "Eliminó el avance del {$log->date->toDateString()}: " . self::m($log->depth_start) . ' → ' . self::m($log->depth_end) . ' (+' . self::m($log->advance) . ')', $pile);
@@ -408,6 +414,28 @@ class PileService
 
     }
 
+    /** Foto opcional de la jornada: se reemplaza si llega otra y se quita con remove_photo. */
+    private function syncPhoto(PileProgressLog $log, array $data): void
+    {
+        $file = $data['photo'] ?? null;
+        $old = $log->photo_path;
+
+        if ($file instanceof UploadedFile) {
+            $log->forceFill([
+                'photo_path' => $file->store("pilas/fotos/{$log->pile_id}", 'public'),
+                'photo_name' => mb_substr($file->getClientOriginalName(), 0, 255),
+            ]);
+        } elseif (filter_var($data['remove_photo'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $log->forceFill(['photo_path' => null, 'photo_name' => null]);
+        } else {
+            return;
+        }
+
+        if ($old) {
+            Storage::disk('public')->delete($old);
+        }
+    }
+
     private function fieldsSummary(PileProgressLog $log): string
     {
         $parts = array_filter([
@@ -415,6 +443,7 @@ class PileService
             $log->stone_removal !== null ? "Desembombe de piedra: {$log->stone_removal}" : null,
             $log->mining_inches !== null ? "Minería: {$log->mining_inches}\"" : null,
             $log->mochos ? 'Con excavación de mochos' : null,
+            $log->photo_path ? 'Con foto' : null,
         ]);
 
         return $parts ? '. ' . implode(' · ', $parts) : '';

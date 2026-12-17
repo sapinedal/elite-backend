@@ -95,7 +95,7 @@ class PileController extends Controller
         return response()->json(['message' => 'Registro corregido.', 'data' => $this->service->pileDetail($log->pile->fresh())]);
     }
 
-    /** Material encontrado, desembombe de piedra, pulgadas de minería y mochos (con soporte si los hubo). */
+    /** Material encontrado, desembombe de piedra, pulgadas de minería, mochos (con soporte si los hubo) y foto opcional. */
     private function logFieldRules(): array
     {
         return [
@@ -104,6 +104,9 @@ class PileController extends Controller
             'mining_inches' => 'sometimes|nullable|numeric|min:0|max:100000',
             'mochos' => 'sometimes|boolean',
             'support' => 'nullable|file|max:20480|mimes:pdf,jpg,jpeg,png,webp,heic,heif,doc,docx,xls,xlsx',
+            // Foto opcional de la jornada
+            'photo' => 'nullable|file|max:20480|mimes:jpg,jpeg,png,webp,heic,heif',
+            'remove_photo' => 'sometimes|boolean',
         ];
     }
 

@@ -14,6 +14,7 @@ class PileProgressLog extends Model
     protected $fillable = [
         'pile_id', 'date', 'depth_start', 'depth_end', 'advance', 'notes', 'user_id',
         'material_id', 'stone_removal', 'mining_inches', 'mochos', 'support_path', 'support_name',
+        'photo_path', 'photo_name',
     ];
 
     protected $casts = [
@@ -39,6 +40,11 @@ class PileProgressLog extends Model
     public function supportUrl(): ?string
     {
         return $this->support_path ? Storage::disk('public')->url($this->support_path) : null;
+    }
+
+    public function photoUrl(): ?string
+    {
+        return $this->photo_path ? Storage::disk('public')->url($this->photo_path) : null;
     }
 
     public function user()
