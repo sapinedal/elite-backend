@@ -162,10 +162,33 @@ class PileController extends Controller
         return [
             'name' => ($creating ? 'required' : 'sometimes') . '|string|max:100',
             'color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'pattern' => ['sometimes', 'nullable', Rule::in(PileMaterial::PATTERNS)],
             'description' => 'sometimes|nullable|string|max:255',
             'is_active' => 'sometimes|boolean',
             'sort' => 'sometimes|integer|min:0|max:10000',
         ];
+    }
+
+    // ---------------------------------------------------------------- Acero
+
+    public function storeSteel(Request $request, Pile $pile): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $pile->tower);
+        $data = $request->validate([
+            'date' => 'required|date_format:Y-m-d|before_or_equal:today',
+            'notes' => 'nullable|string|max:2000',
+        ]);
+        $this->service->registerSteel($pile, $data);
+
+        return response()->json(['message' => 'Acero instalado registrado.', 'data' => $this->service->pileDetail($pile->fresh())], 201);
+    }
+
+    public function destroySteel(Request $request, Pile $pile): JsonResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $pile->tower);
+        $this->service->deleteSteel($pile);
+
+        return response()->json(['message' => 'Registro de acero eliminado.', 'data' => $this->service->pileDetail($pile->fresh())]);
     }
 
     // ---------------------------------------------------------------- Vaciado
@@ -205,6 +228,7 @@ class PileController extends Controller
 
         return [
             'code' => "{$req}|string|max:20",
+            'number' => 'sometimes|nullable|string|max:20',
             'name' => 'sometimes|nullable|string|max:255',
             'axis_x' => 'sometimes|nullable|string|max:20',
             'axis_y' => 'sometimes|nullable|string|max:20',
@@ -224,6 +248,9 @@ class PileController extends Controller
         $this->service->assertTowerAccess($request->user(), $tower);
         $data = $request->validate($this->pileRules(true));
         $data['code'] = strtoupper(trim($data['code']));
+        if (isset($data['number'])) {
+            $data['number'] = strtoupper(trim($data['number'])) ?: null;
+        }
 
         $pile = $this->service->createPile($tower, $data);
 
@@ -236,6 +263,9 @@ class PileController extends Controller
         $data = $request->validate($this->pileRules(false));
         if (isset($data['code'])) {
             $data['code'] = strtoupper(trim($data['code']));
+        }
+        if (array_key_exists('number', $data)) {
+            $data['number'] = strtoupper(trim((string) $data['number'])) ?: null;
         }
 
         $this->service->updatePile($pile, $data);

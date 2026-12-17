@@ -26,8 +26,10 @@ Route::prefix('pilas')->middleware(['auth:sanctum', 'project', 'permission:pilas
         Route::delete('/avances/{log}', [PileController::class, 'destroyProgress'])->whereNumber('log');
     });
 
-    // Vaciado
+    // Acero instalado y vaciado
     Route::middleware('permission:pilas.vaciado')->group(function () {
+        Route::post('/piles/{pile}/acero', [PileController::class, 'storeSteel'])->whereNumber('pile');
+        Route::delete('/piles/{pile}/acero', [PileController::class, 'destroySteel'])->whereNumber('pile');
         Route::post('/piles/{pile}/vaciado', [PileController::class, 'storePour'])->whereNumber('pile');
         Route::delete('/piles/{pile}/vaciado', [PileController::class, 'destroyPour'])->whereNumber('pile');
     });

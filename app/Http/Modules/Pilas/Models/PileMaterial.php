@@ -9,7 +9,9 @@ class PileMaterial extends Model
 {
     protected $table = 'pile_materials';
 
-    protected $fillable = ['name', 'color', 'description', 'is_active', 'sort'];
+    public const PATTERNS = ['solid', 'lines', 'dots', 'sand', 'diagonal', 'cross'];
+
+    protected $fillable = ['name', 'color', 'pattern', 'description', 'is_active', 'sort'];
 
     protected $casts = [
         'is_active' => 'boolean',

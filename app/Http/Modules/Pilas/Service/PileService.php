@@ -110,6 +110,8 @@ class PileService
                 'today_meters' => round($todayMeters, 2),
                 'by_status' => $byStatus,
                 'active' => ($byStatus[Pile::STATUS_DIGGING] ?? 0) + ($byStatus[Pile::STATUS_CAMPANA] ?? 0),
+                // Excavación terminada (lista para acero o vaciado), con acero y vaciadas: llegaron a la cota
+                'excavated' => ($byStatus[Pile::STATUS_DONE] ?? 0) + ($byStatus[Pile::STATUS_STEEL] ?? 0) + ($byStatus[Pile::STATUS_POURED] ?? 0),
                 'poured_volume' => round($piles->pluck('pour')->filter()->sum('actual_volume'), 2),
             ],
             'templates' => collect(self::TEMPLATES)->map(fn ($class, $key) => ['key' => $key, 'label' => $class::LABEL])->values(),
@@ -138,7 +140,7 @@ class PileService
 
     public function pileDetail(Pile $pile): array
     {
-        $pile->load(['logs.user:id,name', 'logs.material:id,name,color', 'pour.user:id,name']);
+        $pile->load(['logs.user:id,name', 'logs.material:id,name,color,pattern', 'pour.user:id,name']);
 
         return [
             ...$this->pileSummary($pile),
@@ -149,7 +151,7 @@ class PileService
                 'depth_end' => $l->depth_end,
                 'advance' => $l->advance,
                 'notes' => $l->notes,
-                'material' => $l->material?->only(['id', 'name', 'color']),
+                'material' => $l->material?->only(['id', 'name', 'color', 'pattern']),
                 'stone_removal' => $l->stone_removal,
                 'mining_inches' => $l->mining_inches,
                 'mochos' => (bool) $l->mochos,
@@ -192,7 +194,7 @@ class PileService
         $etaDays = null;
         $etaDate = null;
 
-        if (!in_array($pile->status, [Pile::STATUS_DONE, Pile::STATUS_POURED], true) && $avg > 0) {
+        if (!in_array($pile->status, [Pile::STATUS_DONE, Pile::STATUS_STEEL, Pile::STATUS_POURED], true) && $avg > 0) {
             $etaDays = (int) ceil($remaining / $avg);
             $etaDate = Carbon::today()->addDays($etaDays)->toDateString();
         }
@@ -200,6 +202,8 @@ class PileService
         return [
             'id' => $pile->id,
             'code' => $pile->code,
+            'number' => $pile->number,
+            'label' => $pile->label(),
             'name' => $pile->name ?: "Pila {$pile->code}",
             'axis_x' => $pile->axis_x,
             'axis_y' => $pile->axis_y,
@@ -217,6 +221,8 @@ class PileService
             'status' => $pile->status,
             'status_label' => Pile::STATUSES[$pile->status] ?? $pile->status,
             'started_at' => $pile->started_at?->toDateString(),
+            'steel_installed_at' => $pile->steel_installed_at?->toDateString(),
+            'steel_notes' => $pile->steel_notes,
             'last_date' => $lastDate,
             'working_days' => $workingDays,
             'avg_m_per_day' => round($avg, 2),
@@ -497,6 +503,36 @@ class PileService
         return "Material «{$material->name}» eliminado.";
     }
 
+    // ---------------------------------------------------------------- Acero
+
+    /** Instalación del acero: solo con la excavación terminada y antes del vaciado. */
+    public function registerSteel(Pile $pile, array $data): void
+    {
+        $this->assertNotPoured($pile);
+        if ((float) $pile->current_depth < (float) $pile->target_depth) {
+            throw ValidationException::withMessages([
+                'pile' => "La pila va en {$pile->current_depth} m y la cota de diseño es {$pile->target_depth} m. El acero se registra cuando termina la excavación.",
+            ]);
+        }
+
+        DB::transaction(function () use ($pile, $data) {
+            $pile->forceFill(['steel_installed_at' => $data['date'], 'steel_notes' => $data['notes'] ?? null])->save();
+            $this->recompute($pile);
+            $this->audit('steel_added', "Registró la instalación del acero el {$data['date']}" . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
+        });
+    }
+
+    public function deleteSteel(Pile $pile): void
+    {
+        $this->assertNotPoured($pile);
+        DB::transaction(function () use ($pile) {
+            $date = $pile->steel_installed_at?->toDateString();
+            $pile->forceFill(['steel_installed_at' => null, 'steel_notes' => null])->save();
+            $this->recompute($pile);
+            $this->audit('steel_deleted', "Quitó el registro de acero instalado ({$date})", $pile);
+        });
+    }
+
     // ---------------------------------------------------------------- Vaciado
 
     public function registerPour(Pile $pile, array $data, User $user): PilePour
@@ -540,13 +576,14 @@ class PileService
 
     /** Campos de la pila que se pueden parametrizar. */
     private const PILE_FIELDS = [
-        'code', 'name', 'axis_x', 'axis_y', 'x', 'y', 'type', 'shaft_d', 'bell_d', 'casing_d', 'target_depth', 'bell_start_depth',
+        'code', 'number', 'name', 'axis_x', 'axis_y', 'x', 'y', 'type', 'shaft_d', 'bell_d', 'casing_d', 'target_depth', 'bell_start_depth',
     ];
 
     public function createPile(Tower $tower, array $data): Pile
     {
         $layout = PileLayout::where('tower_id', $tower->id)->first();
         $this->assertUniqueCode($tower->id, $data['code']);
+        $this->assertUniqueNumber($tower->id, $data['number'] ?? null);
 
         $pile = new Pile([
             'target_depth' => $layout?->default_target_depth ?? 19.5,
@@ -567,6 +604,9 @@ class PileService
     {
         if (isset($data['code']) && $data['code'] !== $pile->code) {
             $this->assertUniqueCode($pile->tower_id, $data['code'], $pile->id);
+        }
+        if (!empty($data['number']) && $data['number'] !== $pile->number) {
+            $this->assertUniqueNumber($pile->tower_id, $data['number'], $pile->id);
         }
 
         DB::transaction(function () use ($pile, $data) {
@@ -696,6 +736,17 @@ class PileService
         }
     }
 
+    private function assertUniqueNumber(int $towerId, ?string $number, ?int $ignoreId = null): void
+    {
+        if (!$number) {
+            return;
+        }
+        $exists = Pile::where('tower_id', $towerId)->where('number', $number)->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists();
+        if ($exists) {
+            throw ValidationException::withMessages(['number' => "Ya existe una pila {$number} en esta torre."]);
+        }
+    }
+
     private function assertBell(Pile $pile): void
     {
         if ($pile->bell_start_depth > $pile->target_depth) {
@@ -798,7 +849,7 @@ class PileService
 
     /** Etiquetas de los campos de la pila en el historial. */
     private const PILE_LABELS = [
-        'code' => 'Código', 'name' => 'Nombre', 'axis_x' => 'Ejes (letra)', 'axis_y' => 'Ejes (número)', 'x' => 'X (m)', 'y' => 'Y (m)',
+        'code' => 'Código', 'number' => 'Número de obra', 'name' => 'Nombre', 'axis_x' => 'Ejes (letra)', 'axis_y' => 'Ejes (número)', 'x' => 'X (m)', 'y' => 'Y (m)',
         'type' => 'Tipo', 'shaft_d' => 'Ø fuste', 'bell_d' => 'Ø campana', 'casing_d' => 'Ø camisa',
         'target_depth' => 'Cota de diseño', 'bell_start_depth' => 'Inicio de campana',
     ];
