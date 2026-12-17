@@ -38,6 +38,7 @@ class ContractTypeService
             'name' => $data['name'],
             'code' => $data['code'] ?? null,
             'description' => $data['description'] ?? null,
+            'requires_documents' => $data['requires_documents'] ?? true,
             'is_active' => $data['is_active'] ?? true,
         ]);
     }
@@ -49,6 +50,7 @@ class ContractTypeService
             'name' => $data['name'] ?? $type->name,
             'code' => $data['code'] ?? $type->code,
             'description' => $data['description'] ?? $type->description,
+            'requires_documents' => isset($data['requires_documents']) ? $data['requires_documents'] : $type->requires_documents,
             'is_active' => isset($data['is_active']) ? $data['is_active'] : $type->is_active,
         ]);
 

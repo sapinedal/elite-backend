@@ -22,7 +22,7 @@ class ContractService
     {
         return [
             'tower:id,name,code',
-            'contractType:id,name',
+            'contractType:id,name,requires_documents',
             'contractor:id,name,nit',
             'policies',
             'documents:id,contract_id,folder,document_type',
@@ -121,7 +121,7 @@ class ContractService
     {
         $contract->load([
             'tower:id,name,code',
-            'contractType:id,name',
+            'contractType:id,name,requires_documents',
             'contractor:id,name,nit',
             'policies',
             'documents.uploader:id,name',
@@ -294,6 +294,8 @@ class ContractService
             'status' => $contract->status,
             's3_path' => $contract->s3_path,
             'policies' => $policies->values(),
+            // Las Órdenes de Servicio (y cualquier tipo marcado así) no exigen adjuntos
+            'documents_required' => ContractDocumentCatalog::requiresDocuments($contract),
             'missing_documents' => ContractDocumentCatalog::missingFor($contract),
             'expiring_policies' => $policies->filter(fn ($p) => $p['days_to_expire'] <= $alertDays && !$p['renewal_not_needed'])->values()->all(),
             'documents_count' => $contract->documents->count(),

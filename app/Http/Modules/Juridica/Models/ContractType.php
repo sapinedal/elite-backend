@@ -12,10 +12,12 @@ class ContractType extends Model
         'name',
         'code',
         'description',
+        'requires_documents',
         'is_active',
     ];
 
     protected $casts = [
+        'requires_documents' => 'boolean',
         'is_active' => 'boolean',
     ];
 }

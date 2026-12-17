@@ -46,6 +46,8 @@ class ContractTypeController extends Controller
             'code' => 'nullable|string|max:50',
             'description' => 'nullable|string',
             'is_active' => 'nullable|boolean',
+            // Contratación exige los adjuntos de este tipo de contrato (las Órdenes de Servicio no)
+            'requires_documents' => 'nullable|boolean',
         ]);
         $this->ensureUniqueName($validated['name']);
 
@@ -72,6 +74,8 @@ class ContractTypeController extends Controller
             'code' => 'nullable|string|max:50',
             'description' => 'nullable|string',
             'is_active' => 'nullable|boolean',
+            // Contratación exige los adjuntos de este tipo de contrato (las Órdenes de Servicio no)
+            'requires_documents' => 'nullable|boolean',
         ]);
         if (!empty($validated['name'])) {
             $this->ensureUniqueName($validated['name'], $id);

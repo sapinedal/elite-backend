@@ -37,6 +37,12 @@ class ContractDocumentCatalog
         return array_keys(self::FOLDERS);
     }
 
+    /** Si el tipo de contrato exige adjuntos (las Órdenes de Servicio no). */
+    public static function requiresDocuments(ContratacionContract $contract): bool
+    {
+        return $contract->contractType?->requires_documents ?? true;
+    }
+
     /**
      * Adjuntos faltantes del contrato. Requiere `documents` cargado (eager loading) para evitar N+1.
      *
@@ -44,6 +50,10 @@ class ContractDocumentCatalog
      */
     public static function missingFor(ContratacionContract $contract): array
     {
+        if (!self::requiresDocuments($contract)) {
+            return [];
+        }
+
         $documents = $contract->documents;
         $missing = [];
 
