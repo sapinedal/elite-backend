@@ -52,11 +52,15 @@ class PileController extends Controller
         $this->service->assertTowerAccess($request->user(), $pile->tower);
         $data = $request->validate([
             'date' => 'required|date_format:Y-m-d|before_or_equal:today',
-            'mode' => ['required', Rule::in(['final', 'delta'])],
-            'value' => 'required|numeric|min:0.01|max:100',
-            'notes' => 'nullable|string|max:2000',
+            // none: jornada sin metros excavados (solo con permiso y con nota)
+            'mode' => ['required', Rule::in(['final', 'delta', 'none'])],
+            'value' => 'exclude_if:mode,none|required|numeric|min:0.01|max:100',
+            'notes' => 'nullable|string|max:2000|required_if:mode,none',
             ...$this->logFieldRules(),
-        ]);
+        ], ['notes.required_if' => 'Escribe una nota explicando por qué no hubo avance.']);
+        if ($data['mode'] === 'none') {
+            abort_unless($request->user()->can('pilas.sin_avance'), 403, 'No tienes permiso para registrar jornadas sin avance.');
+        }
 
         $this->service->addProgress($pile, $data, $request->user());
 
@@ -85,10 +89,18 @@ class PileController extends Controller
         $this->service->assertTowerAccess($request->user(), $log->pile->tower);
         $data = $request->validate([
             'date' => 'sometimes|date_format:Y-m-d|before_or_equal:today',
-            'depth_end' => 'sometimes|numeric|min:0.01|max:100',
+            'depth_end' => 'sometimes|numeric|min:0|max:100',
             'notes' => 'nullable|string|max:2000',
             ...$this->logFieldRules(),
         ]);
+        // Una jornada que queda sin avance requiere el permiso y una nota
+        $noAdvance = round((float) ($data['depth_end'] ?? $log->depth_end) - (float) $log->depth_start, 2) <= 0;
+        if ($noAdvance) {
+            abort_unless($request->user()->can('pilas.sin_avance'), 403, 'No tienes permiso para registrar jornadas sin avance.');
+            if (trim((string) (array_key_exists('notes', $data) ? $data['notes'] : $log->notes)) === '') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['notes' => 'Escribe una nota explicando por qué no hubo avance.']);
+            }
+        }
 
         $this->service->updateProgress($log, $data);
 

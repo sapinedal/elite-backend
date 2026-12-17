@@ -248,8 +248,14 @@ class PileService
                 ]);
             }
 
-            $depthEnd = $data['mode'] === 'delta' ? $current + (float) $data['value'] : (float) $data['value'];
-            $this->assertDepth($pile, $depthEnd, $current);
+            $depthEnd = match ($data['mode']) {
+                'none' => $current, // jornada sin metros excavados
+                'delta' => $current + (float) $data['value'],
+                default => (float) $data['value'],
+            };
+            if ($data['mode'] !== 'none') {
+                $this->assertDepth($pile, $depthEnd, $current);
+            }
 
             $log = $pile->logs()->create([
                 'date' => $data['date'],
@@ -265,7 +271,9 @@ class PileService
             $log->save();
 
             $this->recompute($pile);
-            $this->audit('progress_added', "Registró el avance del {$data['date']}: " . self::m($current) . ' → ' . self::m($depthEnd) . ' (+' . self::m($depthEnd - $current) . ')' . $this->fieldsSummary($log) . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
+            $this->audit('progress_added', $data['mode'] === 'none'
+                ? "Registró la jornada del {$data['date']} sin avance (" . self::m($current) . ')' . $this->fieldsSummary($log) . ". Nota: {$data['notes']}"
+                : "Registró el avance del {$data['date']}: " . self::m($current) . ' → ' . self::m($depthEnd) . ' (+' . self::m($depthEnd - $current) . ')' . $this->fieldsSummary($log) . (!empty($data['notes']) ? ". Obs.: {$data['notes']}" : ''), $pile);
 
             return $log;
         });
@@ -295,8 +303,9 @@ class PileService
         $this->assertNotPoured($pile);
 
         DB::transaction(function () use ($log, $pile, $data) {
-            if (isset($data['depth_end'])) {
-                $this->assertDepth($pile, (float) $data['depth_end'], 0);
+            if (isset($data['depth_end']) && abs((float) $data['depth_end'] - $log->depth_end) > 0.001) {
+                // Bajar la cota hasta la del día anterior deja la jornada sin avance (lo valida el controlador)
+                $this->assertDepth($pile, (float) $data['depth_end'], max(0, (float) $log->depth_start - 0.001));
             }
             $date = $log->date->toDateString();
             $log->fill([

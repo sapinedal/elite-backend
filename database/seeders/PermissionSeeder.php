@@ -33,6 +33,7 @@ class PermissionSeeder extends Seeder
             'pilas.registrar',
             'pilas.vaciado',
             'pilas.parametrizar',
+            'pilas.sin_avance', // jornada sin metros excavados (nota obligatoria)
 
             // Bitácora de Tareas
             'bitacora.ver',
@@ -179,8 +180,8 @@ class PermissionSeeder extends Seeder
         // ADMIN: Acceso total a todo el sistema
         $adminRole->syncPermissions(Permission::all());
 
-        // GERENCIA: Acceso total a todo el sistema
-        $gerenciaRole->syncPermissions(Permission::all());
+        // GERENCIA: Acceso total a todo el sistema, salvo la jornada sin avance de pilas (se asigna por usuario)
+        $gerenciaRole->syncPermissions(Permission::where('name', '!=', 'pilas.sin_avance')->get());
 
         // TÉCNICA: Tareas + Control de Obra / Interventoría + FTRA + Ver Proyectos
         $tecnicaRole->syncPermissions(array_merge($tareaPermissions, [
