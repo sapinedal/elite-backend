@@ -79,7 +79,8 @@ class TaskService
                                    'project:id,code,name',
                                    'requestedBy:id,name',
                                    'responsible:id,name',
-                                   'area:id,name'
+                                   'area:id,name',
+                                   'scheduleActivity:id,name'
                                ])
                                ->withCount('observations')
                                ->orderBy('created_at', 'desc')
@@ -106,7 +107,8 @@ class TaskService
                          'project:id,code,name',
                          'requestedBy:id,name',
                          'responsible:id,name',
-                         'area:id,name'
+                         'area:id,name',
+                         'scheduleActivity:id,name'
                      ])
                      ->withCount('observations')
                      ->orderBy('created_at', 'desc')
@@ -198,7 +200,8 @@ class TaskService
                 'project:id,code,name',
                 'requestedBy:id,name',
                 'responsible:id,name',
-                'area:id,name'
+                'area:id,name',
+                'scheduleActivity:id,name'
             ]);
             $task->loadCount('observations');
 
@@ -214,7 +217,7 @@ class TaskService
         return DB::transaction(function () use ($task, $data, $userId) {
             // Guardamos el estado original relevante
             $original = $task->only([
-                'project_id', 'title', 'priority', 'status', 'responsible_id', 'area_id', 'start_date', 'scheduled_end_date', 'actual_end_date'
+                'project_id', 'title', 'priority', 'status', 'responsible_id', 'area_id', 'start_date', 'scheduled_end_date', 'actual_end_date', 'progress', 'schedule_activity_id'
             ]);
 
             // Mapeo automático de fecha de finalización real
@@ -224,6 +227,11 @@ class TaskService
                 } else {
                     $data['actual_end_date'] = null; // Si retrocede a en progreso o espera
                 }
+            }
+
+            // La programación de obra es de un proyecto: al mover la tarea a otro se pierde el vínculo con la actividad
+            if (isset($data['project_id']) && (int) $data['project_id'] !== (int) $task->project_id) {
+                $data['schedule_activity_id'] = null;
             }
 
             // Actualizamos el modelo localmente en memoria
@@ -269,7 +277,8 @@ class TaskService
                 'project:id,code,name',
                 'requestedBy:id,name',
                 'responsible:id,name',
-                'area:id,name'
+                'area:id,name',
+                'scheduleActivity:id,name'
             ]);
             $task->loadCount('observations');
 

@@ -323,3 +323,25 @@ it('registra material, desembombe, minería y exige soporte cuando hubo mochos',
         ->assertOk()->assertJsonPath('data.logs.0.mochos', false)->assertJsonPath('data.logs.0.support_url', null);
     \Illuminate\Support\Facades\Storage::disk('public')->assertMissing($log->support_path);
 });
+
+it('exporta el seguimiento a Excel y CSV', function () {
+    loadTorre3();
+    $pile = pileCode('A5');
+    $this->actingAs($this->admin)->postJson("/api/v1/pilas/piles/{$pile->id}/avances", [
+        'date' => now()->toDateString(), 'mode' => 'final', 'value' => 1.5, 'notes' => '=1+1',
+    ])->assertCreated();
+
+    $url = '/api/v1/pilas/towers/' . $this->tower->id . '/exportar';
+    $file = tempnam(sys_get_temp_dir(), 'pilas');
+    file_put_contents($file, $this->get($url)->assertOk()->streamedContent());
+    $book = \PhpOffice\PhpSpreadsheet\IOFactory::createReader('Xlsx')->load($file);
+    unlink($file);
+    expect($book->getSheetNames())->toBe(['Seguimiento', 'Avances diarios', 'Vaciados'])
+        ->and($book->getSheet(0)->getHighestDataRow())->toBe(77)
+        ->and($book->getSheet(1)->getCell('D4')->getValue())->toEqual(1.5)
+        ->and($book->getSheet(1)->getCell('J4')->getValue())->toBe('=1+1')
+        ->and($book->getSheet(1)->getCell('J4')->getDataType())->toBe('s');
+
+    $csv = $this->get("{$url}?format=csv")->assertOk()->streamedContent();
+    expect(substr_count($csv, "\n"))->toBe(75)->and($csv)->toContain(';1,5;');
+});

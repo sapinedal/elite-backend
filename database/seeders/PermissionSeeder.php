@@ -35,6 +35,13 @@ class PermissionSeeder extends Seeder
             'pilas.parametrizar',
             'pilas.sin_avance', // jornada sin metros excavados (nota obligatoria)
 
+            // Bitácora y programación de obra
+            'bitacora_obra.ver',
+            'bitacora_obra.registrar',
+            'bitacora_obra.eliminar',
+            'programacion.ver',
+            'programacion.editar',
+
             // Bitácora de Tareas
             'bitacora.ver',
             'bitacora.crear',
@@ -192,6 +199,10 @@ class PermissionSeeder extends Seeder
             'pilas.ver',
             'pilas.registrar',
             'pilas.vaciado',
+            'bitacora_obra.ver',
+            'bitacora_obra.registrar',
+            'programacion.ver',
+            'programacion.editar',
             'ftra.ver',
             'ftra.crear',
             'ftra.editar',

@@ -11,6 +11,7 @@ Route::prefix('pilas')->middleware(['auth:sanctum', 'project', 'permission:pilas
     Route::get('/towers', [PileController::class, 'towers']);
     Route::get('/towers/{tower}', [PileController::class, 'tower'])->whereNumber('tower');
     Route::get('/towers/{tower}/version', [PileController::class, 'version'])->whereNumber('tower');
+    Route::get('/towers/{tower}/exportar', [PileController::class, 'export'])->whereNumber('tower');
     Route::get('/piles/{pile}', [PileController::class, 'pile'])->whereNumber('pile');
     Route::get('/towers/{tower}/historial', [AuditController::class, 'pilesOfTower'])->whereNumber('tower');
     Route::get('/piles/{pile}/historial', [AuditController::class, 'pile'])->whereNumber('pile');

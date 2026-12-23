@@ -36,6 +36,9 @@ class UpdateTaskRequest extends FormRequest
             'responsible_id' => 'nullable|exists:users,id',
             'area_id' => 'nullable|exists:areas,id',
             
+            // Avance (%): alimenta la programación de obra si la tarea está vinculada a una actividad
+            'progress' => 'sometimes|integer|min:0|max:100',
+
             // Fechas
             'start_date' => 'nullable|date',
             'scheduled_end_date' => 'nullable|date|after_or_equal:start_date',

@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Modules\Obra\Controller\InterventoriaController;
+use App\Http\Modules\Obra\Controller\ScheduleController;
+use App\Http\Modules\Obra\Controller\SiteLogController;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -19,3 +21,37 @@ Route::get('/obra/interventoria/fotos/{numero}/{archivo}', [InterventoriaControl
     ->where('archivo', 'foto-\\d{2,3}\\.jpg')
     ->middleware(['signed', 'throttle:240,1'])
     ->name('obra.interventoria.foto');
+
+/**
+ * Bitácora de obra: registro diario por centro de costos.
+ */
+Route::prefix('bitacora-obra')->middleware(['auth:sanctum', 'project', 'permission:bitacora_obra.ver'])->group(function () {
+    Route::get('/towers', [SiteLogController::class, 'towers']);
+    Route::get('/towers/{tower}', [SiteLogController::class, 'index'])->whereNumber('tower');
+    Route::get('/towers/{tower}/novedades', [SiteLogController::class, 'news'])->whereNumber('tower');
+    Route::get('/towers/{tower}/pdf', [SiteLogController::class, 'pdf'])->whereNumber('tower');
+
+    Route::middleware('permission:bitacora_obra.registrar')->group(function () {
+        Route::post('/towers/{tower}', [SiteLogController::class, 'store'])->whereNumber('tower');
+        Route::put('/registros/{log}', [SiteLogController::class, 'update'])->whereNumber('log');
+        Route::post('/registros/{log}/adjuntos', [SiteLogController::class, 'attach'])->whereNumber('log');
+        Route::delete('/adjuntos/{attachment}', [SiteLogController::class, 'detach'])->whereNumber('attachment');
+    });
+    Route::delete('/registros/{log}', [SiteLogController::class, 'destroy'])->whereNumber('log')->middleware('permission:bitacora_obra.eliminar');
+});
+
+/**
+ * Programación de obra (Gantt) conectada con las tareas del Kanban.
+ */
+Route::prefix('programacion')->middleware(['auth:sanctum', 'project', 'permission:programacion.ver'])->group(function () {
+    Route::get('/towers', [ScheduleController::class, 'towers']);
+    Route::get('/towers/{tower}', [ScheduleController::class, 'show'])->whereNumber('tower');
+    Route::get('/towers/{tower}/exportar', [ScheduleController::class, 'export'])->whereNumber('tower');
+
+    Route::middleware('permission:programacion.editar')->group(function () {
+        Route::get('/towers/{tower}/opciones', [ScheduleController::class, 'options'])->whereNumber('tower');
+        Route::post('/towers/{tower}', [ScheduleController::class, 'store'])->whereNumber('tower');
+        Route::put('/actividades/{activity}', [ScheduleController::class, 'update'])->whereNumber('activity');
+        Route::delete('/actividades/{activity}', [ScheduleController::class, 'destroy'])->whereNumber('activity');
+    });
+});

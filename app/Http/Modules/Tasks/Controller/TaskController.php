@@ -131,6 +131,7 @@ class TaskController extends Controller
             'requestedBy:id,name',
             'responsible:id,name',
             'area:id,name',
+            'scheduleActivity:id,name',
             'observations:id,task_id,user_id,observation,created_at',
             'observations.user:id,name',
             'auditLogs:id,task_id,user_id,action,changes,created_at',

@@ -30,6 +30,8 @@ class Task extends Model
         'start_date',
         'scheduled_end_date',
         'actual_end_date',
+        'progress',
+        'schedule_activity_id',
     ];
 
     /**
@@ -42,7 +44,22 @@ class Task extends Model
         'start_date' => 'date',
         'scheduled_end_date' => 'date',
         'actual_end_date' => 'date',
+        'progress' => 'integer',
     ];
+
+    /** Avance de la tarea: una completada siempre cuenta como 100 %. */
+    public function effectiveProgress(): int
+    {
+        return $this->status === 'Completada' ? 100 : (int) $this->progress;
+    }
+
+    /**
+     * Relación: Actividad de la programación de obra que ejecuta esta tarea.
+     */
+    public function scheduleActivity()
+    {
+        return $this->belongsTo(\App\Http\Modules\Obra\Models\ScheduleActivity::class, 'schedule_activity_id');
+    }
 
     /**
      * Relación: Proyecto al que pertenece la tarea.

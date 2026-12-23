@@ -107,6 +107,8 @@ class TowerController extends Controller
                 'status' => 'success',
                 'message' => 'Torre/Etapa eliminada exitosamente',
             ], 200);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
         } catch (Throwable $e) {
             return response()->json([
                 'status' => 'error',

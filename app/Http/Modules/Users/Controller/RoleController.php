@@ -122,6 +122,16 @@ class RoleController extends Controller
                 'description' => 'Planta de cimentación por torre, avance diario de excavación, vaciados y parametrización',
                 'permissions' => []
             ],
+            'bitacora_obra' => [
+                'title' => 'Bitácora de Obra',
+                'description' => 'Registro diario por centro de costos: actividades, personal, clima, novedades y fotos',
+                'permissions' => []
+            ],
+            'programacion' => [
+                'title' => 'Programación de Obra',
+                'description' => 'Diagrama de Gantt por centro de costos, conectado con las tareas del Kanban',
+                'permissions' => []
+            ],
             'bitacora' => [
                 'title' => 'Bitácora & Tareas',
                 'description' => 'Compromisos de equipo, dailys standup y seguimiento operativo',

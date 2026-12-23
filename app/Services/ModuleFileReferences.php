@@ -29,6 +29,7 @@ class ModuleFileReferences
         'facturacion_invoices' => ['la factura', 'invoice_number', ['file_path']],
         'facturacion_invoice_supports' => ['un soporte de factura', null, ['file_path']],
         'pagos_movimientos' => ['un movimiento de pago', 'reference', ['file_path']],
+        'site_log_attachments' => ['la bitácora de obra', null, ['file_path']],
         'interventoria_reports' => ['un informe de interventoría', null, ['file_path']],
     ];
 

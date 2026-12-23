@@ -2,6 +2,9 @@
 
 namespace App\Http\Modules\Configuracion\Service;
 
+use App\Http\Modules\Obra\Models\ScheduleActivity;
+use App\Http\Modules\Obra\Models\SiteLog;
+use Illuminate\Validation\ValidationException;
 use App\Http\Modules\Configuracion\Models\Tower;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -42,6 +45,10 @@ class TowerService
     {
         $tower = Tower::find($id);
         if ($tower) {
+            if (SiteLog::where('tower_id', $tower->id)->exists() || ScheduleActivity::where('tower_id', $tower->id)->exists()) {
+                throw ValidationException::withMessages(['tower' => 'No se puede eliminar: el centro de costos tiene bitácora o programación de obra.']);
+            }
+
             return $tower->delete();
         }
         return false;

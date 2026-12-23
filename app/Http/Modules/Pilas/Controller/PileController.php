@@ -8,10 +8,13 @@ use App\Http\Modules\Configuracion\Models\Tower;
 use App\Http\Modules\Pilas\Models\Pile;
 use App\Http\Modules\Pilas\Models\PileMaterial;
 use App\Http\Modules\Pilas\Models\PileProgressLog;
+use App\Http\Modules\Pilas\Service\PileExportService;
 use App\Http\Modules\Pilas\Service\PileService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Módulo Técnico › Seguimiento de pilas.
@@ -43,6 +46,26 @@ class PileController extends Controller
         $this->service->assertTowerAccess($request->user(), $pile->tower);
 
         return response()->json(['data' => $this->service->pileDetail($pile)]);
+    }
+
+    /** Excel (tabla maestra, avances diarios y vaciados) o CSV de la tabla maestra. */
+    public function export(Request $request, Tower $tower, PileExportService $export): StreamedResponse
+    {
+        $this->service->assertTowerAccess($request->user(), $tower);
+        $format = $request->validate(['format' => ['sometimes', Rule::in(['xlsx', 'csv'])]])['format'] ?? 'xlsx';
+        $name = "Seguimiento de pilas {$tower->name} " . now('America/Bogota')->toDateString() . ".{$format}";
+        $name = str_replace(['/', '\\'], '-', $name);
+
+        if ($format === 'csv') {
+            $csv = $export->csv($tower);
+
+            return response()->streamDownload(fn () => print($csv), $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
+        $book = $export->spreadsheet($tower);
+
+        return response()->streamDownload(fn () => (new Xlsx($book))->save('php://output'), $name, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 
     // ---------------------------------------------------------------- Avance
