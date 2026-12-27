@@ -42,6 +42,10 @@ class PermissionSeeder extends Seeder
             'programacion.ver',
             'programacion.editar',
 
+            // Tablero resumen de la torre
+            'tablero.ver',
+            'tablero.editar',
+
             // Comparativo gerencia
             'comparativo_gerencia.ver',
             'comparativo_gerencia.cargar',

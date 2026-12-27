@@ -4,6 +4,7 @@ use App\Http\Modules\Obra\Controller\CostComparisonController;
 use App\Http\Modules\Obra\Controller\InterventoriaController;
 use App\Http\Modules\Obra\Controller\ScheduleController;
 use App\Http\Modules\Obra\Controller\SiteLogController;
+use App\Http\Modules\Obra\Controller\TowerBoardController;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -67,5 +68,23 @@ Route::prefix('comparativo-gerencia')->middleware(['auth:sanctum', 'project', 'p
     Route::middleware('permission:comparativo_gerencia.cargar')->group(function () {
         Route::post('/towers/{tower}', [CostComparisonController::class, 'store'])->whereNumber('tower');
         Route::delete('/cortes/{cut}', [CostComparisonController::class, 'destroy'])->whereNumber('cut');
+    });
+});
+
+/**
+ * Tablero resumen de la torre.
+ */
+Route::prefix('tablero')->middleware(['auth:sanctum', 'project', 'permission:tablero.ver'])->group(function () {
+    Route::get('/towers', [TowerBoardController::class, 'towers']);
+    Route::get('/towers/{tower}', [TowerBoardController::class, 'show'])->whereNumber('tower');
+
+    Route::middleware('permission:tablero.editar')->group(function () {
+        Route::put('/towers/{tower}/datos', [TowerBoardController::class, 'settings'])->whereNumber('tower');
+        Route::post('/towers/{tower}/memorias', [TowerBoardController::class, 'storeMemory'])->whereNumber('tower');
+        Route::put('/memorias/{memory}', [TowerBoardController::class, 'updateMemory'])->whereNumber('memory');
+        Route::delete('/memorias/{memory}', [TowerBoardController::class, 'destroyMemory'])->whereNumber('memory');
+        Route::post('/towers/{tower}/ruta', [TowerBoardController::class, 'storeRoadmap'])->whereNumber('tower');
+        Route::put('/ruta/{item}', [TowerBoardController::class, 'updateRoadmap'])->whereNumber('item');
+        Route::delete('/ruta/{item}', [TowerBoardController::class, 'destroyRoadmap'])->whereNumber('item');
     });
 });

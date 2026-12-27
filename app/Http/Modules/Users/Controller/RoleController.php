@@ -132,6 +132,11 @@ class RoleController extends Controller
                 'description' => 'Diagrama de Gantt por centro de costos, conectado con las tareas del Kanban',
                 'permissions' => []
             ],
+            'tablero' => [
+                'title' => 'Tablero de la Torre',
+                'description' => 'Resumen por centro de costos: presupuesto, avance, indicadores y alertas',
+                'permissions' => []
+            ],
             'comparativo_gerencia' => [
                 'title' => 'Comparativo Gerencia',
                 'description' => 'Costos directos por rubro contra el ideal de gerencia, con corte mensual',
