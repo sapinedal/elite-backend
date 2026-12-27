@@ -7,6 +7,7 @@ use App\Http\Modules\Documental\Models\DocumentActivityLog;
 use App\Http\Modules\Documental\Models\DocumentProjectFolder;
 use App\Http\Modules\Documental\Models\DocumentRolePermission;
 use App\Http\Modules\Documental\Models\DocumentShareLink;
+use App\Http\Modules\Documental\Models\ProjectDocumentLink;
 use App\Http\Modules\Users\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\Repository;
@@ -72,6 +73,11 @@ class DocumentalService
      */
     protected array $userContext = [];
 
+    /**
+     * Rutas con un único editor: [ruta => user_id], cargadas una sola vez por petición.
+     */
+    protected ?array $locks = null;
+
     protected ?DocumentalSettingsService $settingsService = null;
 
     /**
@@ -124,10 +130,50 @@ class DocumentalService
      * 2. Las acciones disponibles salen de los permisos Spatie de sus roles.
      * 3. Si la ruta (o un ancestro) tiene reglas por carpeta, la carpeta está restringida:
      *    solo acceden los roles listados y las acciones quedan limitadas por los flags de la regla.
+     * 4. Si la ruta tiene un único editor (menú de documentos), nadie más la modifica, ni siquiera quien administra.
      */
     public function getUserPermissionsForPath(?User $user, string $path): array
     {
         $path = $this->normalizePath($path);
+        $permissions = $this->rolePermissionsForPath($user, $path);
+
+        if ($user && $permissions['can_read'] && $this->isLockedFor($user, $path)) {
+            foreach (['can_upload', 'can_create_folder', 'can_rename', 'can_delete'] as $flag) {
+                $permissions[$flag] = false;
+            }
+        }
+
+        return $permissions;
+    }
+
+    /**
+     * La ruta (o una carpeta que la contiene) solo la puede modificar otra persona.
+     */
+    public function isLockedFor(User $user, string $path): bool
+    {
+        foreach ($this->locks() as $locked => $editorIds) {
+            if (($path === $locked || str_starts_with($path, $locked . '/')) && !in_array($user->id, $editorIds, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function locks(): array
+    {
+        return $this->locks ??= ProjectDocumentLink::whereNotNull('editor_user_id')->where('kind', '!=', 'url')
+            ->get(['target', 'editor_user_id'])->groupBy('target')
+            ->map(fn (Collection $links) => $links->pluck('editor_user_id')->map(fn ($id) => (int) $id)->all())->all();
+    }
+
+    public function forgetLocks(): void
+    {
+        $this->locks = null;
+    }
+
+    protected function rolePermissionsForPath(?User $user, string $path): array
+    {
 
         if (!$user) {
             return $this->noAccess();
@@ -320,12 +366,12 @@ class DocumentalService
      */
     protected function assertCanAffectDescendants(User $user, string $path, string $flag, string $action, ?string $ip): void
     {
-        $guarded = array_unique([...$this->getFolderRules()->keys()->all(), ...array_keys($this->getProjectFolders())]);
+        $guarded = array_unique([...$this->getFolderRules()->keys()->all(), ...array_keys($this->getProjectFolders()), ...array_keys($this->locks())]);
         foreach ($guarded as $rulePath) {
             if (str_starts_with($rulePath, $path . '/')) {
                 $this->authorize(
                     $this->getUserPermissionsForPath($user, $rulePath)[$flag],
-                    'La carpeta contiene subcarpetas restringidas o de otro proyecto sobre las que no tienes permisos.',
+                    'La carpeta contiene elementos restringidos o de otro proyecto sobre los que no tienes permisos.',
                     $user, $action, $path, $ip
                 );
             }
@@ -947,6 +993,8 @@ class DocumentalService
 
         $this->authorize($this->getUserPermissionsForPath($user, $directory)['can_upload'], 'No tienes permisos para subir archivos en este directorio.', $user, 'upload', $directory, $ip);
 
+        $this->authorize(!$this->isLockedFor($user, $path), 'Solo su editor asignado puede modificar este archivo.', $user, 'upload', $path, $ip);
+
         $reason = $this->settings()->validateUpload($name, $size);
         if ($reason !== null) {
             $this->rejectInvalidFile($reason, $user, 'upload', $path, $ip);
@@ -1000,6 +1048,14 @@ class DocumentalService
             }
             $disk->move($normalizedOld, $normalizedNew);
         }
+
+        // Las rutas del menú de documentos siguen al archivo o carpeta
+        $escaped = addcslashes($normalizedOld, '%_\\');
+        ProjectDocumentLink::where('kind', '!=', 'url')
+            ->where(fn ($q) => $q->where('target', $normalizedOld)->orWhere('target', 'like', $escaped . '/%'))
+            ->get()
+            ->each(fn (ProjectDocumentLink $link) => $link->update(['target' => $normalizedNew . substr($link->target, strlen($normalizedOld))]));
+        $this->forgetLocks();
 
         // Los enlaces públicos permanentes siguen al archivo (o a lo que contiene la carpeta)
         foreach (DocumentShareLink::under($normalizedOld)->get() as $link) {

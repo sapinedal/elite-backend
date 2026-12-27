@@ -3,6 +3,7 @@
 use App\Http\Modules\Documental\Controller\DocumentalController;
 use App\Http\Modules\Documental\Controller\DocumentEditorController;
 use App\Http\Modules\Documental\Controller\DesktopKeyController;
+use App\Http\Modules\Documental\Controller\ProjectDocumentController;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -57,6 +58,24 @@ Route::prefix('documental')->middleware(['auth:sanctum', 'permission:documental.
         // Asignar una carpeta (y su contenido) a un proyecto, o volverla transversal
         Route::put('/project-folders', [DocumentalController::class, 'setFolderProject']);
         Route::get('/logs', [DocumentalController::class, 'logs']);
+    });
+});
+
+/**
+ * Menú de documentos del proyecto activo: qué carpeta, archivo o enlace abre cada módulo.
+ */
+Route::prefix('documentos-proyecto')->middleware(['auth:sanctum', 'project'])->group(function () {
+    Route::get('/', [ProjectDocumentController::class, 'index'])->middleware('permission:documental.ver');
+    // Vencimientos de las pólizas registradas en Contratación
+    Route::get('/polizas', [ProjectDocumentController::class, 'policies'])->middleware('permission:contratacion.ver');
+
+    Route::middleware('permission:documental.administrar')->group(function () {
+        Route::get('/editores', [ProjectDocumentController::class, 'editors']);
+        Route::get('/sugerencias', [ProjectDocumentController::class, 'suggestions'])->middleware('throttle:6,1');
+        Route::post('/', [ProjectDocumentController::class, 'store']);
+        Route::post('/lote', [ProjectDocumentController::class, 'storeMany']);
+        Route::put('/{link}', [ProjectDocumentController::class, 'update'])->whereNumber('link');
+        Route::delete('/{link}', [ProjectDocumentController::class, 'destroy'])->whereNumber('link');
     });
 });
 

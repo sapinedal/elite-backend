@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Modules\Obra\Controller\CostComparisonController;
 use App\Http\Modules\Obra\Controller\InterventoriaController;
 use App\Http\Modules\Obra\Controller\ScheduleController;
 use App\Http\Modules\Obra\Controller\SiteLogController;
@@ -53,5 +54,18 @@ Route::prefix('programacion')->middleware(['auth:sanctum', 'project', 'permissio
         Route::post('/towers/{tower}', [ScheduleController::class, 'store'])->whereNumber('tower');
         Route::put('/actividades/{activity}', [ScheduleController::class, 'update'])->whereNumber('activity');
         Route::delete('/actividades/{activity}', [ScheduleController::class, 'destroy'])->whereNumber('activity');
+    });
+});
+
+/**
+ * Comparativo gerencia: cortes mensuales leídos del Excel del presupuesto.
+ */
+Route::prefix('comparativo-gerencia')->middleware(['auth:sanctum', 'project', 'permission:comparativo_gerencia.ver'])->group(function () {
+    Route::get('/towers', [CostComparisonController::class, 'towers']);
+    Route::get('/towers/{tower}', [CostComparisonController::class, 'show'])->whereNumber('tower');
+
+    Route::middleware('permission:comparativo_gerencia.cargar')->group(function () {
+        Route::post('/towers/{tower}', [CostComparisonController::class, 'store'])->whereNumber('tower');
+        Route::delete('/cortes/{cut}', [CostComparisonController::class, 'destroy'])->whereNumber('cut');
     });
 });

@@ -42,6 +42,10 @@ class PermissionSeeder extends Seeder
             'programacion.ver',
             'programacion.editar',
 
+            // Comparativo gerencia
+            'comparativo_gerencia.ver',
+            'comparativo_gerencia.cargar',
+
             // Bitácora de Tareas
             'bitacora.ver',
             'bitacora.crear',

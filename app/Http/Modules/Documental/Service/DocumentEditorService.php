@@ -75,7 +75,7 @@ class DocumentEditorService
     /**
      * Configuración del editor para un archivo, firmada para ONLYOFFICE.
      */
-    public function editorConfig(string $rawPath, User $user, ?int $projectId, ?string $ip = null): array
+    public function editorConfig(string $rawPath, User $user, ?int $projectId, ?string $ip = null, bool $readOnly = false): array
     {
         $this->assertEnabled();
 
@@ -104,7 +104,7 @@ class DocumentEditorService
         }
 
         $lastModified = (int) $disk->lastModified($path);
-        $canEdit = $permissions['can_upload'] && self::isEditable($extension);
+        $canEdit = !$readOnly && $permissions['can_upload'] && self::isEditable($extension);
 
         $config = [
             'documentType' => $documentType,
@@ -173,9 +173,13 @@ class DocumentEditorService
                 'document_type' => $documentType,
             ],
             'can_edit' => $canEdit,
-            'read_only_reason' => $canEdit ? null : ($permissions['can_upload']
+            'read_only_reason' => $canEdit ? null : (match (true) {
+                $readOnly => 'Documento de consulta: se abre en modo lectura.',
+                $this->documental->isLockedFor($user, $path) => 'Solo su editor asignado puede modificar este archivo.',
+                default => null,
+            } ?? ($permissions['can_upload']
                 ? 'Este formato se abre en modo lectura. Para editarlo, guarda una copia como ' . $this->modernExtension($documentType) . ' desde Archivo › Guardar como.'
-                : 'Tienes permisos de solo lectura en esta carpeta.'),
+                : 'Tienes permisos de solo lectura en esta carpeta.')),
         ];
     }
 

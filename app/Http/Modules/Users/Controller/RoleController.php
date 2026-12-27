@@ -132,6 +132,11 @@ class RoleController extends Controller
                 'description' => 'Diagrama de Gantt por centro de costos, conectado con las tareas del Kanban',
                 'permissions' => []
             ],
+            'comparativo_gerencia' => [
+                'title' => 'Comparativo Gerencia',
+                'description' => 'Costos directos por rubro contra el ideal de gerencia, con corte mensual',
+                'permissions' => []
+            ],
             'bitacora' => [
                 'title' => 'Bitácora & Tareas',
                 'description' => 'Compromisos de equipo, dailys standup y seguimiento operativo',

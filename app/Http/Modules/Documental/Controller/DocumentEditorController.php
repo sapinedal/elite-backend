@@ -43,7 +43,7 @@ class DocumentEditorController extends Controller
      */
     public function config(Request $request): JsonResponse
     {
-        $request->validate(['path' => 'required|string|max:1024']);
+        $request->validate(['path' => 'required|string|max:1024', 'readonly' => 'nullable|boolean']);
         $projectId = $request->attributes->get(ResolveActiveProject::ATTRIBUTE);
         $this->documental->setActiveProject($projectId);
 
@@ -51,7 +51,8 @@ class DocumentEditorController extends Controller
             $request->query('path'),
             $request->user(),
             $projectId,
-            $request->ip()
+            $request->ip(),
+            $request->boolean('readonly')
         ));
     }
 

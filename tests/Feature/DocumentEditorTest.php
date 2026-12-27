@@ -224,3 +224,10 @@ it('los PDF no se abren en ONLYOFFICE sino en el visor del navegador', function 
     $this->actingAs($this->lector)->getJson('/api/v1/documental/download?path=' . urlencode('tecnica/Plano.pdf'))->assertOk();
     expect($options['ResponseContentDisposition'])->toStartWith('attachment;');
 });
+
+it('abre en modo lectura los documentos del menú aunque el usuario pueda editarlos', function () {
+    $data = $this->actingAs($this->editor)->getJson('/api/v1/documental/editor/config?readonly=1&path=' . urlencode('tecnica/Presupuesto.xlsx'))->assertOk()->json('data');
+    expect($data['can_edit'])->toBeFalse()
+        ->and($data['config']['editorConfig']['mode'])->toBe('view')
+        ->and($data['config']['document']['permissions']['edit'])->toBeFalse();
+});
